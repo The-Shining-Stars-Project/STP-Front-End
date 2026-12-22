@@ -3,6 +3,7 @@
 import { localMonthKey } from "@/lib/format";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { Target, Check, RotateCcw } from "lucide-react";
 import { planningApi } from "@/lib/api/planning";
 import { describeApiError } from "@/lib/api/client";
@@ -38,69 +39,37 @@ const fieldStyle: React.CSSProperties = {
   borderRadius: "var(--r-md)", padding: "6px 9px", fontSize: 12, color: "var(--fg)", background: "var(--surface)", outline: "none",
 };
 
+const linkStyle: React.CSSProperties = { color: "var(--primary)", textDecoration: "underline" };
+
 const hintStyle: React.CSSProperties = { fontSize: 11, color: "var(--fg-tertiary)", marginTop: 3 };
 
 function Label({ children }: { children: React.ReactNode }) {
   return <div className="ss-label" style={{ marginBottom: 4, color: "var(--fg-tertiary)" }}>{children}</div>;
 }
 
-/** "2026-09" → "September 2026". */
-function monthLabel(key: string): string {
-  const [y, m] = key.split("-").map(Number);
-  if (!y || !m) return key;
-  return new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+/** Who the Roster has for this row, with the reason when it isn't a current teacher of the program. */
+function assignedStaffLabel(plan: PerStarPlanDto, staff: StaffSummaryDto[]): string {
+  if (!plan.assignedStaffId) return "Unassigned";
+  const member = staff.find((s) => s.id === plan.assignedStaffId);
+  const name = member?.fullName ?? plan.assignedStaffName ?? "Staff member";
+  if (!member) return name; // the staff list hasn't loaded yet
+  if (member.isFormer) return `${name} (former)`;
+  if (!isTeachingRole(member.role)) return `${name} (not a teacher)`;
+  // Worth flagging: teachers only see stars in programs they are assigned to.
+  if (!member.programIds.includes(plan.programId)) return `${name} (not in this program)`;
+  return name;
 }
 
 /**
- * Where a row's Assigned staff came from, when it isn't this month's own plan. After a month
- * or quarter rolls over (Oct 1 2026 blanked every assignment) the API carries the most recent
- * earlier one forward, and this says so instead of passing it off as this month's choice.
- *
- * Re-picking the name the picker already shows fires no change, so it can't confirm it. When
- * `canKeep`, the card shows a "Keep for <month>" button for that, and the tooltip points to it.
+ * Which roster term the name came from. A new quarter starts empty, so until its row is set the
+ * API shows the latest earlier quarter's teacher, and this says so rather than passing it off as
+ * this quarter's.
  */
-function assignedStaffHint(plan: PerStarPlanDto, canKeep: boolean): { text: string; title: string } | null {
+function assignedStaffSourceText(plan: PerStarPlanDto): string {
   const term = plan.assignedStaffSourceTerm;
-  const month = monthLabel(plan.monthKey);
-  const keepOrPick = canKeep
-    ? ` Use “Keep for ${month}” to save this name for ${month}, or pick another name.`
-    : ` Pick a name to set someone for ${month}.`;
-  switch (plan.assignedStaffSource) {
-    case "Roster":
-      return {
-        text: "From the Roster this quarter",
-        title: canKeep
-          ? `Set on the Roster page for this quarter, so a Roster change still shows here. Use “Keep for ${month}” to hold this name for ${month} even if the Roster changes, or pick another name to override it.`
-          : `Set on the Roster page for this quarter. Pick a name to override it for ${month}.`,
-      };
-    case "PreviousRoster":
-      return {
-        text: `Carried over from the ${term ?? "previous"} roster`,
-        title: `Nobody is assigned on this quarter's Roster yet, so the most recent earlier quarter's is shown. It can be set on the Roster.${keepOrPick}`,
-      };
-    case "PreviousPlan":
-      return {
-        text: `Carried over from ${term ? `${monthLabel(term)}'s` : "an earlier"} plan`,
-        title: `Nobody is assigned for ${month} yet, so the most recent earlier month's plan is shown.${keepOrPick}`,
-      };
-    default:
-      return null;
-  }
-}
-
-/**
- * The option that keeps a star's current assignee readable when the picker no longer offers
- * them — a former staff member, or a coordinator/admin assigned before the picker was limited
- * to teaching staff (Oct 2026).
- */
-function currentAssigneeLabel(id: string, name: string | null, staff: StaffSummaryDto[], programId?: string): string {
-  const member = staff.find((s) => s.id === id);
-  if (!member) return `${name ?? "Former staff"} (former)`;
-  if (member.isFormer) return `${member.fullName} (former)`;
-  if (!isTeachingRole(member.role)) return `${member.fullName} (not a teacher)`;
-  // A dual-enrolled star's row named by the Roster with someone outside the row's program.
-  if (programId && !member.programIds.includes(programId)) return `${member.fullName} (not in this program)`;
-  return member.fullName;
+  if (plan.assignedStaffSource === "Roster") return `From the ${term} Roster`;
+  if (plan.assignedStaffSource === "PreviousRoster") return `Carried over from the ${term} Roster`;
+  return "Nobody set on the Roster";
 }
 
 /**
@@ -142,7 +111,7 @@ export default function PlanningPage() {
   const [statusFilter, setStatusFilter] = useState<StarStatusFilterValue>(DEFAULT_STAR_STATUS_FILTER);
   const [tierFilter, setTierFilter] = useState<ProgressLevel | null>(null);
   const [staffFilter, setStaffFilter] = useState<string>(""); // "" = everyone
-  const { user } = useAuth();
+  const { user, canManage } = useAuth();
   const { enqueue, pending } = useSaveQueue();
   // A failed save, per star, stamped with the month it was for.
   const [saveErrors, setSaveErrors] = useState<Record<string, { month: string; text: string }>>({});
@@ -172,21 +141,16 @@ export default function PlanningPage() {
 
   const areaById = useMemo(() => Object.fromEntries(areas.map((a) => [a.id, a])), [areas]);
   const colorByProgram = useMemo(() => new Map(programs.map((p) => [p.id, p.colorHex])), [programs]);
-  // The picker offers current teaching staff only (Teacher, Teacher Assistant).
-  const pickableStaff = useMemo(() => staff.filter((s) => !s.isFormer && isTeachingRole(s.role)), [staff]);
-  // A dual-enrolled star's row only takes someone assigned to the row's program (the API
-  // refuses anyone else), so their picker narrows to that program's teaching staff.
-  const pickableFor = (plan: PerStarPlanDto) =>
-    plan.isDualEnrolled ? pickableStaff.filter((s) => s.programIds.includes(plan.programId)) : pickableStaff;
+  // The filter chips list current teaching staff only (Teacher, Teacher Assistant).
+  const teachingStaff = useMemo(() => staff.filter((s) => !s.isFormer && isTeachingRole(s.role)), [staff]);
 
   // A dual-enrolled star can be listed under either program, but the plan itself is one per
   // star per month — so an edit applies to every row of that star.
   const isStarRow = (p: PerStarPlanDto, of: PerStarPlanDto) => p.participantId === of.participantId && p.monthKey === of.monthKey;
-  // A save sends the program its row is shown under, and the API labels the reply and resolves
-  // its Assigned staff for that program, so the reply replaces that row as is. A row of the star
-  // under ANOTHER program (only after a refetch raced the save) keeps its own program and its own
-  // Assigned staff: who stands for a row is resolved per enrolment, even a plan's name (a dual
-  // star's plan only applies where that teacher works), so the reply's can't be borrowed (Oct 2026).
+  // A save sends the program its row is shown under, and the API labels the reply for that program,
+  // so the reply replaces that row as is. The star's row under their OTHER program (both are listed
+  // when no program is picked) keeps its own program and its own Assigned staff: the Roster has a
+  // row per enrolment, so the reply's teacher can't be borrowed (Oct 2026).
   const applySaved = (row: PerStarPlanDto, saved: PerStarPlanDto): PerStarPlanDto => {
     if (row.programId === saved.programId) return saved;
     return {
@@ -217,10 +181,6 @@ export default function PlanningPage() {
           participantId: plan.participantId,
           monthKey: plan.monthKey,
           programId: plan.programId,
-          // Only a name picked for this month is the plan's own. A Roster or carried-over
-          // default is sent as "none", so saving a tier doesn't pin it into the plan and a
-          // later Roster change still flows through.
-          assignedStaffId: merged.assignedStaffSource === "Plan" ? merged.assignedStaffId : null,
           primaryTier: merged.primaryTier,
           priorityObjectiveAreaId: merged.priorityObjectiveAreaId,
           prioritySubSkillId: merged.prioritySubSkillId,
@@ -246,17 +206,8 @@ export default function PlanningPage() {
     });
   }
 
-  function changeStaff(plan: PerStarPlanDto, id: string | null) {
-    save(plan, {
-      assignedStaffId: id,
-      assignedStaffName: id ? staff.find((s) => s.id === id)?.fullName ?? null : null,
-      assignedStaffSource: id ? "Plan" : null,
-      assignedStaffSourceTerm: id ? plan.monthKey : null,
-    });
-  }
-
   // Plans that pass the status filter — the pool the tier/staff chips count and filter within.
-  // Counts are per star, so a star listed under both of their programs counts once.
+  // Tier counts are per star, so a star listed under both of their programs counts once.
   const inStatus = useMemo(() => plans.filter((x) => starStatusMatches(x.status, statusFilter)), [plans, statusFilter]);
   const uniqueStars = useMemo(() => [...new Map(inStatus.map((p) => [p.participantId, p])).values()], [inStatus]);
   const tierCounts = useMemo(() => {
@@ -266,15 +217,24 @@ export default function PlanningPage() {
   }, [uniqueStars]);
   // Staff chips: current teaching staff assigned to at least one star in view, the signed-in
   // user first. Admins and coordinators have staff records but don't carry stars (Oct 2026).
+  // Read from every row, not one per star: a star in two programs has a teacher in each, and
+  // taking one row left the other teacher without a chip.
+  const starsByStaff = useMemo(() => {
+    const m = new Map<string, Set<string>>();
+    for (const p of inStatus) {
+      const key = p.assignedStaffId ?? "__none__";
+      if (!m.has(key)) m.set(key, new Set());
+      m.get(key)!.add(p.participantId);
+    }
+    return m;
+  }, [inStatus]);
   const staffChoices = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const p of uniqueStars) if (p.assignedStaffId) counts.set(p.assignedStaffId, (counts.get(p.assignedStaffId) ?? 0) + 1);
-    return pickableStaff
-      .filter((s) => counts.has(s.id))
-      .map((s) => ({ id: s.id, name: s.fullName, count: counts.get(s.id) ?? 0 }))
+    return teachingStaff
+      .filter((s) => starsByStaff.has(s.id))
+      .map((s) => ({ id: s.id, name: s.fullName, count: starsByStaff.get(s.id)?.size ?? 0 }))
       .sort((a, b) => (a.id === user?.staffMemberId ? -1 : b.id === user?.staffMemberId ? 1 : a.name.localeCompare(b.name)));
-  }, [uniqueStars, pickableStaff, user?.staffMemberId]);
-  const unassignedCount = useMemo(() => uniqueStars.filter((p) => !p.assignedStaffId).length, [uniqueStars]);
+  }, [starsByStaff, teachingStaff, user?.staffMemberId]);
+  const unassignedCount = starsByStaff.get("__none__")?.size ?? 0;
 
   const byProgram = useMemo(() => {
     const map = new Map<string, { id: string; name: string; rows: PerStarPlanDto[] }>();
@@ -304,7 +264,7 @@ export default function PlanningPage() {
       <div className="adm-content">
         <div className="info-note" style={{ marginBottom: "var(--space-3)" }}>
           <Target />
-          <span>Each star&apos;s monthly priorities — their primary tier, the objective area &amp; sub-skill to focus on, a goal with a +1 growing edge, and how staff will support it. Changes save automatically.</span>
+          <span>Each star&apos;s monthly priorities — their primary tier, the objective area &amp; sub-skill to focus on, a goal with a +1 growing edge, and how staff will support it. Changes save automatically. Assigned staff comes from the <Link href="/roster" style={linkStyle}>Roster</Link>{canManage ? "; change it there and it updates here." : ", where coordinators and admins set it."}</span>
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)", marginBottom: "var(--space-3)" }}>
@@ -351,13 +311,6 @@ export default function PlanningPage() {
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))", gap: "var(--space-4)" }}>
                   {prog.rows.map((plan) => {
                     const areaSubs = plan.priorityObjectiveAreaId ? (areaById[plan.priorityObjectiveAreaId]?.subSkills ?? []) : [];
-                    // A Roster or carried-over name can be kept as this month's own, but only
-                    // someone the picker would offer: not a former or non-teaching staff member.
-                    const rowStaff = pickableFor(plan);
-                    const canKeep = plan.assignedStaffSource !== null && plan.assignedStaffSource !== "Plan"
-                      && !!plan.assignedStaffId && rowStaff.some((s) => s.id === plan.assignedStaffId);
-                    const hint = assignedStaffHint(plan, canKeep);
-                    const planMonth = monthLabel(plan.monthKey);
                     const saveError = saveErrors[plan.participantId];
                     return (
                       <div key={`${plan.participantId}:${plan.programId}`} style={{ border: "0.5px solid var(--border)", borderRadius: "var(--r-lg)", background: "var(--surface)", padding: "var(--space-3) var(--space-4)", display: "flex", flexDirection: "column", gap: "var(--space-3)" }}>
@@ -390,30 +343,10 @@ export default function PlanningPage() {
                           </div>
                           <div>
                             <Label>Assigned staff</Label>
-                            <select value={plan.assignedStaffId ?? ""} onChange={(e) => changeStaff(plan, e.target.value || null)} style={fieldStyle} aria-label={`Assigned staff for ${plan.participantName}`}
-                              title="Lists teachers and teacher assistants from the Onboarding page.">
-                              <option value="">—</option>
-                              {rowStaff.map((s) => <option key={s.id} value={s.id}>{s.fullName}</option>)}
-                              {plan.assignedStaffId && !rowStaff.some((s) => s.id === plan.assignedStaffId) && (
-                                <option value={plan.assignedStaffId}>{currentAssigneeLabel(plan.assignedStaffId, plan.assignedStaffName, staff, plan.isDualEnrolled ? plan.programId : undefined)}</option>
-                              )}
-                            </select>
-                            {hint && (
-                              <div style={{ ...hintStyle, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                                <span title={hint.title}>{hint.text}</span>
-                                {/* Picking the name already selected saves nothing (no change
-                                    event), so this is how a carried-over name becomes the
-                                    month's own and stops moving when the Roster changes. */}
-                                {canKeep && (
-                                  <button type="button" className="ss-btn" style={{ fontSize: 12, padding: "4px 10px" }}
-                                    onClick={() => changeStaff(plan, plan.assignedStaffId)}
-                                    aria-label={`Keep for ${planMonth}: ${plan.assignedStaffName ?? "this staff member"} for ${plan.participantName}`}
-                                    title={`Save ${plan.assignedStaffName ?? "this staff member"} as ${plan.participantName}'s Assigned staff for ${planMonth}.`}>
-                                    Keep for {planMonth}
-                                  </button>
-                                )}
-                              </div>
-                            )}
+                            <div style={{ fontSize: 13, padding: "6px 0 0", color: plan.assignedStaffId ? "var(--fg)" : "var(--fg-secondary)", overflowWrap: "anywhere" }}>
+                              {assignedStaffLabel(plan, staff)}
+                            </div>
+                            <div style={hintStyle}>{assignedStaffSourceText(plan)}</div>
                           </div>
                           <div>
                             <Label>Priority area</Label>

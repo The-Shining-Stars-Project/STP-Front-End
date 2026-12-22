@@ -31,8 +31,8 @@ import LoadError from "@/app/components/LoadError";
 import AddParticipantModal from "../components/AddParticipantModal";
 import ImportStarsModal from "../components/ImportStarsModal";
 import ProgramPills from "../components/ProgramPills";
-import { starDisplayName } from "@/lib/starName";
 import { programTint } from "@/lib/programColor";
+import { raisesRenewalAlerts } from "@/lib/starStatus";
 import type {
   ParticipantDetailDto,
   ParticipantSummaryDto,
@@ -65,8 +65,11 @@ const ALERT_ICON: Record<AlertKind, { icon: LucideIcon; cls: string }> = {
 type Student = {
   id: string;
   init: string;
+  /** The full name, as typed; the CSV exports this. */
   nm: string;
   preferred: string;
+  /** What the list shows and sorts by: preferred name first. */
+  display: string;
   birthYear: string;
   progId: string;
   progName: string;
@@ -159,6 +162,7 @@ function dtoToStudent(dto: ParticipantSummaryDto): Student {
     init: dto.initials,
     nm: dto.fullName,
     preferred: dto.preferredName ?? "",
+    display: dto.displayName,
     birthYear: dto.birthYear ? `b. ${dto.birthYear}` : "—",
     progId: dto.programId,
     progName: dto.programName,
@@ -185,6 +189,7 @@ function dtoToStudent(dto: ParticipantSummaryDto): Student {
 
 function buildAlerts(dto: ParticipantSummaryDto): AlertKind[] {
   const alerts: AlertKind[] = dto.hasDocAlerts ? ["expiring"] : [];
+  if (!raisesRenewalAlerts(dto.status)) return alerts;
   // POS authorization or IPP expiring within a month (or already expired) surfaces as an alert.
   for (const iso of [dto.authorizationExpiry, dto.ippExpiry]) {
     const days = daysUntil(iso);
@@ -285,14 +290,14 @@ export default function StudentsPage() {
       // A program pill matches stars in it as their main OR their second program.
       if (programFilter !== null && d.progId !== programFilter && d.secondaryProgId !== programFilter) return false;
       if (alertsOnly && d.alerts.length === 0) return false;
-      if (q && !d.nm.toLowerCase().includes(q) && !d.preferred.toLowerCase().includes(q) && !d.progName.toLowerCase().includes(q) && !d.secondaryProgName.toLowerCase().includes(q) && !d.sc.toLowerCase().includes(q)) return false;
+      if (q && !d.display.toLowerCase().includes(q) && !d.nm.toLowerCase().includes(q) && !d.progName.toLowerCase().includes(q) && !d.secondaryProgName.toLowerCase().includes(q) && !d.sc.toLowerCase().includes(q)) return false;
       return true;
     });
     const dir = sortDir === "asc" ? 1 : -1;
     rows.sort((a, b) => {
       if (sortKey === "att") return (a.att - b.att) * dir;
       if (sortKey === "start") return a.startRaw.localeCompare(b.startRaw) * dir;
-      return a.nm.localeCompare(b.nm) * dir;
+      return a.display.localeCompare(b.display) * dir;
     });
     return rows;
   }, [data, statusTab, programFilter, alertsOnly, query, sortKey, sortDir]);
@@ -352,7 +357,7 @@ export default function StudentsPage() {
     setPage(1);
     setCreated({
       id: star.id,
-      name: starDisplayName(star.fullName, star.preferredName),
+      name: star.displayName,
       statusLabel: known ? STATUS_BADGE[status].label : star.status,
     });
   }
@@ -674,7 +679,7 @@ export default function StudentsPage() {
                         <button
                           type="button"
                           className={`chk${selected.has(d.id) ? " is-checked" : ""}`}
-                          aria-label={`Select ${starDisplayName(d.nm, d.preferred)}`}
+                          aria-label={`Select ${d.display}`}
                           onClick={() => toggleRow(d.id)}
                         />
                       </td>
@@ -685,7 +690,7 @@ export default function StudentsPage() {
                           </span>
                           <div>
                             <Link href={`/students/${d.id}`} className="nm" style={{ color: "inherit", textDecoration: "none" }}>
-                              {d.nm}{d.preferred && <span style={{ color: "var(--fg-tertiary)", fontWeight: 400 }}> ({d.preferred})</span>}
+                              {d.display}
                             </Link>
                             <div className="dob">{d.birthYear}</div>
                           </div>

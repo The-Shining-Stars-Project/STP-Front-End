@@ -247,7 +247,7 @@ export default function BulkActionsBar({
           }
         >
           <p style={{ fontSize: 13, color: "var(--fg-secondary)", lineHeight: 1.6 }}>
-            This permanently removes {noun} and their records. This can&apos;t be undone.
+            This permanently removes {noun}{" "}and their records. This can&apos;t be undone.
           </p>
         </Modal>
       )}

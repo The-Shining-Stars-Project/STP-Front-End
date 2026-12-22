@@ -43,7 +43,7 @@ route protection lives in `proxy.ts`, not `middleware.ts`.
   `/backend/*`. `next.config.ts` rewrites that to the API, so auth cookies stay first-party.
   Response types live in `lib/types/api.ts` and must be kept in sync with backend DTOs by hand.
   Use `describeApiError` for user-facing error text.
-- Reuse the existing helpers: `lib/starName`, `staffRoles`, `staffOptionLabel`,
+- Reuse the existing helpers: `lib/starStatus`, `staffRoles`, `staffOptionLabel`,
   `attendanceStatus`, `tshirtSizes`, `programColor`, `format`, `linkify`, and the components
   `ProgramPills`, `StarStatusFilter`, `TierFilter`, `EmptyState`, `Skeleton`.
 - `useAuth().canManage` mirrors the backend `ManagementWrite` policy. Hide controls the user
@@ -60,6 +60,8 @@ route protection lives in `proxy.ts`, not `middleware.ts`.
   CSS rule and render colourless.
 - "Today" is `localDateKey()` / `localMonthKey()` from `lib/format`, never
   `toISOString().slice(...)` (UTC flips to tomorrow after ~5 pm Pacific).
+- Write `{" "}` after an expression or element when the text that follows has an entity (`&apos;`) and
+  wraps onto another line. Next 16.2 drops that text's leading space ("Manteca PTteam").
 - Accessibility: WCAG 2.1 AA. Color is never the only signal, and tap targets are at least 34px.
 
 ## Client rules that shape the UI
@@ -69,7 +71,12 @@ route protection lives in `proxy.ts`, not `middleware.ts`.
 - Attendance: teachers mark Present/Absent, can submit, and can reopen a session within 7 days
   of the class (API setting `Attendance:TeacherReopenDays`; it 403s with the reason after that,
   so show the message, don't hide the button). Managers reopen any time. Only managers see
-  Rescheduled / Not scheduled.
+  Rescheduled / Not scheduled and the Clear button. Tapping a mark twice never clears it (iPad
+  double-taps did). A mark that fails to save is undone and its star named in `FailedMarksBar`, which
+  stays until that star saves; don't report it through the page's one shared error line.
+- Show a star's `displayName` (or `participantName`): the API puts the preferred name first. Use
+  `fullName` only in edit forms and CSVs. Search both.
+- Former and not-interested stars raise no POS / IPP alerts (`raisesRenewalAlerts`).
 - A teacher only sees their programs' stars. An empty screen for a teacher usually means an
   unlinked staff record, not a bug.
 - Dual-enrolled stars show under both programs (match `programId` OR `secondaryProgramId`).
@@ -79,9 +86,13 @@ route protection lives in `proxy.ts`, not `middleware.ts`.
 - **Uploads are capped at 10 MB** (`MAX_UPLOAD_BYTES` in `lib/files`), matching the API. Next cuts a
   proxied body at `experimental.proxyClientMaxBodySize` in `next.config.ts` (11 MB), so raise all
   three together.
-- Assigned-staff pickers and teacher chips (Roster, Per-Star Planning, Weekly Data) list
-  teaching staff only (`isTeachingRole`: Teacher, Teacher Assistant), so admins and coordinators
-  don't "populate in data". A dual-enrolled star's row only takes staff assigned to that row's program.
+- A star's teacher is set on the **Roster only**; Per-Star Planning and Weekly Data show it read-only.
+  A quarter with no row yet shows last quarter's teacher ("Ann (from Q4 2026)"). The first save of any
+  field keeps that teacher, and picking "Unassigned" must send `unassign: true` or the API keeps them
+  too (`save()` in `roster/page.tsx`).
+- The Roster picker and the teacher chips (Per-Star Planning, Weekly Data) list teaching staff only
+  (`isTeachingRole`: Teacher, Teacher Assistant), so admins and coordinators don't "populate in
+  data". The picker puts the row's program first and warns when someone outside it is picked.
 
 ## Repeat (events and tasks)
 

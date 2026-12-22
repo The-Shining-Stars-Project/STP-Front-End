@@ -45,6 +45,58 @@ function currentAssigneeLabel(id: string, name: string | null, staff: StaffSumma
   return member.isFormer ? `${member.fullName} (former)` : `${member.fullName} (not a teacher)`;
 }
 
+/** Stands for the carried-over teacher in the picker. It is only ever the starting value, never a pick. */
+const CARRIED_OVER = "carried-over";
+
+/**
+ * The Assigned staff picker for one row. This is the only place a star's teacher is set, and a
+ * teacher only sees stars in programs they are assigned to, so this program's teachers come first
+ * and picking anyone else says why the star won't show up for them there (a dual-enrolled star
+ * "didn't populate" for their Part-time teacher, Oct 2026).
+ */
+function StaffPicker({ entry, teachers, staff, canManage, onPick }: {
+  entry: RosterEntryDto;
+  /** Current teaching staff (Teacher, Teacher Assistant). */
+  teachers: StaffSummaryDto[];
+  staff: StaffSummaryDto[];
+  canManage: boolean;
+  onPick: (id: string | null) => void;
+}) {
+  const inProgram = teachers.filter((s) => s.programIds.includes(entry.programId));
+  const others = teachers.filter((s) => !s.programIds.includes(entry.programId));
+  const id = entry.assignedStaffId;
+  // Nothing is set for this quarter yet, so the star keeps last quarter's teacher. Saying so here
+  // (rather than "Unassigned") matches Planning, and makes "Unassigned" a choice that can be saved.
+  const carried = id === null && !!entry.carriedOverStaffId;
+  const outside = others.find((s) => s.id === (id ?? entry.carriedOverStaffId));
+  return (
+    <>
+      <select style={selectStyle} disabled={!canManage} value={carried ? CARRIED_OVER : id ?? ""} onChange={(ev) => onPick(ev.target.value || null)}
+        aria-label={`Assigned staff for ${entry.participantName} in ${entry.programName}`}
+        aria-describedby={outside ? `outside:${entry.participantId}:${entry.programId}` : undefined}
+        title="Lists teachers and teacher assistants from the Onboarding page — someone with only a login needs a staff record to appear here.">
+        {carried && <option value={CARRIED_OVER}>{entry.carriedOverStaffName} (from {entry.carriedOverTerm})</option>}
+        <option value="">Unassigned</option>
+        {inProgram.map((s) => <option key={s.id} value={s.id}>{s.fullName}</option>)}
+        {others.length > 0 && (
+          <optgroup label="Not in this program">
+            {others.map((s) => <option key={s.id} value={s.id}>{s.fullName}</option>)}
+          </optgroup>
+        )}
+        {id && !teachers.some((s) => s.id === id) && (
+          <option value={id}>{currentAssigneeLabel(id, entry.assignedStaffName, staff)}</option>
+        )}
+      </select>
+      {outside && (
+        <div id={`outside:${entry.participantId}:${entry.programId}`} style={{ fontSize: 11, color: "var(--warning-text)", marginTop: 3, maxWidth: 180, whiteSpace: "normal" }}>
+          Not on the {entry.programName}{" "}team, so this star won&apos;t show as theirs there.
+          {canManage && " If they teach there, add them on the Programs page."}
+        </div>
+      )}
+    </>
+  );
+}
+
 /**
  * Saves for one row run one after another. Two quick edits on a row with nothing saved yet
  * both used to INSERT, and the second failed on the unique index (409). `isLatest` tells a
@@ -140,7 +192,14 @@ export default function RosterPage() {
 
   function save(entry: RosterEntryDto, patch: Partial<RosterEntryDto>) {
     if (!canManage) return;
-    const merged = { ...entry, ...patch };
+    // The first save settles the row for the quarter, and a settled row with no name means
+    // Unassigned. So setting only a site or a note keeps the carried-over teacher, unless this edit
+    // is the one that picks someone (or nobody).
+    const keep: Partial<RosterEntryDto> = entry.carriedOverStaffId && !("assignedStaffId" in patch)
+      ? { assignedStaffId: entry.carriedOverStaffId, assignedStaffName: entry.carriedOverStaffName }
+      : {};
+    const change: Partial<RosterEntryDto> = { ...keep, ...patch, carriedOverStaffId: null, carriedOverStaffName: null, carriedOverTerm: null };
+    const merged = { ...entry, ...change };
     setEntries((prev) => prev.map((e) => (sameRow(e, entry) ? merged : e)));
     setSaveError(null);
     enqueue(rowKey(entry), async (isLatest) => {
@@ -152,6 +211,7 @@ export default function RosterPage() {
           siteIds: merged.siteIds,
           starGroupId: merged.starGroupId,
           assignedStaffId: merged.assignedStaffId,
+          unassign: "assignedStaffId" in patch && !patch.assignedStaffId,
           countedInRatio: merged.countedInRatio,
           notes: merged.notes,
         });
@@ -163,7 +223,12 @@ export default function RosterPage() {
         setEntries((prev) => prev.map((e) => {
           if (!sameRow(e, entry)) return e;
           const reverted: Record<string, unknown> = { ...e };
-          for (const k of Object.keys(patch) as (keyof RosterEntryDto)[]) if (e[k] === merged[k]) reverted[k] = entry[k];
+          // Once a later edit has picked a teacher, last quarter's must stay gone: the edit after
+          // that would send them again and save them over the pick.
+          const pickedSince = e.assignedStaffId !== merged.assignedStaffId;
+          for (const k of Object.keys(change) as (keyof RosterEntryDto)[]) {
+            if (e[k] === merged[k] && !(pickedSince && k.startsWith("carriedOver"))) reverted[k] = entry[k];
+          }
           return reverted as unknown as RosterEntryDto;
         }));
         setSaveError(`Couldn't save ${entry.participantName}'s ${entry.programName} row: ${describeApiError(err, "the change was not saved. Try again.")}`);
@@ -274,6 +339,8 @@ export default function RosterPage() {
             {canManage
               ? <> until you copy assignments forward from earlier quarters or set them here. Changes save automatically.</>
               : <> until a coordinator copies assignments forward or sets them. Only coordinators and admins can change assignments.</>}
+            {" "}Per-Star Planning and Weekly Data show the assigned staff set here. A star with nothing set yet keeps
+            the teacher from their last quarter.
           </span>
         </div>
 
@@ -383,15 +450,8 @@ export default function RosterPage() {
                             </div>
                           </td>
                           <td style={{ padding: "6px 12px" }}>
-                            <select style={selectStyle} disabled={!canManage} value={e.assignedStaffId ?? ""} onChange={(ev) => save(e, { assignedStaffId: ev.target.value || null, assignedStaffName: staff.find((m) => m.id === ev.target.value)?.fullName ?? null })}
-                              aria-label={`Assigned staff for ${e.participantName}`}
-                              title="Lists teachers and teacher assistants from the Onboarding page — someone with only a login needs a staff record to appear here.">
-                              <option value="">Unassigned</option>
-                              {pickableStaff.map((s) => <option key={s.id} value={s.id}>{s.fullName}</option>)}
-                              {e.assignedStaffId && !pickableStaff.some((s) => s.id === e.assignedStaffId) && (
-                                <option value={e.assignedStaffId}>{currentAssigneeLabel(e.assignedStaffId, e.assignedStaffName, staff)}</option>
-                              )}
-                            </select>
+                            <StaffPicker entry={e} teachers={pickableStaff} staff={staff} canManage={canManage}
+                              onPick={(id) => save(e, { assignedStaffId: id, assignedStaffName: staff.find((m) => m.id === id)?.fullName ?? null })} />
                           </td>
                           <td style={{ padding: "6px 12px", textAlign: "center" }}>
                             <input

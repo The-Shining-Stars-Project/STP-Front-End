@@ -200,6 +200,8 @@ export interface EventRosterDto {
 export interface EventCandidateDto {
   participantId: Guid;
   fullName: string;
+  /** What to show on screen: "JJ (Jordan Rivera)", preferred name first. */
+  displayName: string;
   initials: string;
   programName: string;
   programSlug: string;
@@ -301,6 +303,8 @@ export interface ParticipantSummaryDto {
   fullName: string;
   /** What the star goes by in class, when it differs from the full name. */
   preferredName: string | null;
+  /** What to show on screen: "JJ (Jordan Rivera)", preferred name first. */
+  displayName: string;
   initials: string;
   status: ParticipantStatus;
   programId: Guid;
@@ -458,6 +462,8 @@ export interface StarMonthDto {
 export interface CohortStarDto {
   participantId: Guid;
   fullName: string;
+  /** What to show on screen: "JJ (Jordan Rivera)", preferred name first. */
+  displayName: string;
   initials: string;
   programName: string;
 }
@@ -556,23 +562,15 @@ export interface PerStarPlanDto {
   assignedStaffId: Guid | null;
   assignedStaffName: string | null;
   /**
-   * Where assignedStaffId came from: "Plan" = this month's plan names someone; "Roster" = this
-   * quarter's roster; "PreviousPlan" / "PreviousRoster" = carried over from the most recent
-   * EARLIER month's plan / quarter's roster because nothing is set for this month or quarter yet.
+   * Where assignedStaffId came from. The Roster decides it: "Roster" = this quarter's row;
+   * "PreviousRoster" = carried over from the latest earlier quarter, because this one has no row
+   * yet. Null when nobody is assigned.
    */
-  assignedStaffSource: "Plan" | "Roster" | "PreviousPlan" | "PreviousRoster" | null;
-  /**
-   * The term the assignment came from: "yyyy-MM" for Plan/PreviousPlan, "Qn yyyy" (e.g. "Q3 2026")
-   * for Roster/PreviousRoster. Null when assignedStaffSource is null.
-   */
+  assignedStaffSource: "Roster" | "PreviousRoster" | null;
+  /** The roster term it came from, e.g. "Q3 2026". Null when assignedStaffSource is null. */
   assignedStaffSourceTerm: string | null;
   /** True when this row is shown under the star's SECOND program (programId/programName are that program). */
   isSecondaryEnrollment: boolean;
-  /**
-   * True when the star is in two programs. Their Assigned staff must be assigned to the row's
-   * program (the API refuses anyone else with a 400), so pickers filter by staff programIds.
-   */
-  isDualEnrolled: boolean;
   primaryTier: ProgressLevel;
   priorityObjectiveAreaId: Guid | null;
   priorityObjectiveAreaName: string | null;
@@ -583,15 +581,15 @@ export interface PerStarPlanDto {
   notes: string | null;
 }
 
+/** Assigned staff isn't here on purpose: it is set on the Roster only. */
 export interface UpsertPerStarPlanDto {
   participantId: Guid;
   monthKey: string;
   /**
    * The program the row is shown under (one of the star's enrolments). The response is labelled
-   * and its assigned-staff default resolved for this program. Omitted = primary if visible, else secondary.
+   * for this program and shows its Roster assignment. Omitted = primary if visible, else secondary.
    */
   programId?: Guid;
-  assignedStaffId?: Guid | null;
   primaryTier: ProgressLevel;
   priorityObjectiveAreaId?: Guid | null;
   prioritySubSkillId?: Guid | null;
@@ -846,6 +844,8 @@ export interface AttendanceRosterEntryDto {
   recordId: Guid;
   participantId: Guid;
   fullName: string;
+  /** What to show on screen: "JJ (Jordan Rivera)", preferred name first. */
+  displayName: string;
   initials: string;
   programId: Guid;
   programSlug: string;
@@ -921,7 +921,10 @@ export interface ReportsDto {
 /** Per-star attendance tally — presents, absences, and rate across all marked records. */
 export interface StarAttendanceReportDto {
   participantId: Guid;
+  /** The full name, for the CSV. */
   name: string;
+  /** What to show on screen: "JJ (Jordan Rivera)", preferred name first. */
+  displayName: string;
   programName: string;
   programSlug: string;
   status: string;
@@ -1405,6 +1408,11 @@ export interface RosterEntryDto {
   starGroupName: string | null;
   assignedStaffId: Guid | null;
   assignedStaffName: string | null;
+  /** Only while nothing is set for this quarter: who the star keeps from their latest earlier one. */
+  carriedOverStaffId: Guid | null;
+  carriedOverStaffName: string | null;
+  /** The quarter they come from, as in "Q3 2026". */
+  carriedOverTerm: string | null;
   countedInRatio: boolean;
   notes: string | null;
   quarter: number;
@@ -1422,7 +1430,10 @@ export interface UpsertRosterAssignmentDto {
   /** Every site the Star attends this term, primary first. Empty clears them. */
   siteIds?: Guid[];
   starGroupId?: Guid | null;
+  /** Null on a quarter's first save keeps the carried-over teacher, unless `unassign` is true. */
   assignedStaffId?: Guid | null;
+  /** True when this edit picked "Unassigned". */
+  unassign?: boolean;
   countedInRatio: boolean;
   notes?: string | null;
 }

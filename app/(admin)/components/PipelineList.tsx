@@ -27,7 +27,7 @@ export default function PipelineList({ items, onSelect }: { items: Item[]; onSel
         >
           <span className={`ss-avatar ${it.initials === "AT" ? "coordinator" : it.sub ? "teacher" : "admin"} sm`}>{it.initials}</span>
           <div className="grow">
-            <div className="nm">{it.name}</div>
+            <div className="nm" style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>{it.name}</div>
             <div className="sub">{it.sub}</div>
           </div>
           <span className="ss-badge">

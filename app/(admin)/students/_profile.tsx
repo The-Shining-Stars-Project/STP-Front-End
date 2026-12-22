@@ -28,10 +28,10 @@ import { participantsApi } from "@/lib/api/participants";
 import { ApiError, describeApiError } from "@/lib/api/client";
 import { usePrograms, queryKeys } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth/AuthProvider";
-import { starDisplayName } from "@/lib/starName";
 import TShirtSizeInput from "../components/TShirtSizeInput";
 import ProgramPills from "../components/ProgramPills";
 import { EmergencyContactsField, EmergencyContactsView, cleanContacts, draftFromContacts } from "../components/EmergencyContactsField";
+import { raisesRenewalAlerts } from "@/lib/starStatus";
 import ArtsProfileWidget from "./_arts_profile";
 import TrackerWidget from "./_tracker";
 import DocumentsWidget from "./_documents";
@@ -308,9 +308,10 @@ export default function ParticipantProfile({ id }: { id: string }) {
 
   // ── View / edit fields ──────────────────────────────────────────────────────
   // Expiry within a month shows amber; past-due shows red — matches the client's
-  // "notify a month in advance" rule (in-app only).
+  // "notify a month in advance" rule (in-app only). Someone who has left keeps the plain date.
   const authExpiryView = (iso: string | null) => {
     if (!iso) return "—";
+    if (!raisesRenewalAlerts(detail.status)) return fmtDate(iso);
     const days = daysUntil(iso);
     const label = fmtDate(iso);
     if (days !== null && days < 0)
@@ -336,7 +337,7 @@ export default function ParticipantProfile({ id }: { id: string }) {
             <Link href="/students" style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: "var(--fg-tertiary)", textDecoration: "none", marginBottom: 2 }}>
               <ArrowLeft style={{ width: 13, height: 13 }} />Stars
             </Link>
-            <h1>{starDisplayName(detail.fullName, detail.preferredName)}</h1>
+            <h1>{detail.displayName}</h1>
           </div>
           <div className="right" style={{ display: "flex", gap: 8 }}>
             {editing ? (
@@ -390,7 +391,7 @@ export default function ParticipantProfile({ id }: { id: string }) {
                 {detail.initials}
               </span>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 17, fontWeight: 500 }}>{starDisplayName(detail.fullName, detail.preferredName)}</div>
+                <div style={{ fontSize: 17, fontWeight: 500 }}>{detail.displayName}</div>
                 <div style={{ fontSize: 13, color: "var(--fg-secondary)", display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
                   <span className={`ss-dot ${slug}`} />{detail.programName}
                 </div>
@@ -700,7 +701,7 @@ export default function ParticipantProfile({ id }: { id: string }) {
                 <h3 style={{ fontSize: 15, fontWeight: 500, margin: 0 }}>Remove star?</h3>
               </div>
               <p style={{ fontSize: 13, color: "var(--fg-secondary)", lineHeight: 1.5, margin: 0 }}>
-                <strong>{detail.fullName}</strong> will be removed from every list, roster and report. Their attendance and progress history stays on record for auditing.
+                <strong>{detail.displayName}</strong> will be removed from every list, roster and report. Their attendance and progress history stays on record for auditing.
               </p>
             </div>
             <div style={{ padding: "var(--space-3) var(--space-4)", borderTop: "0.5px solid var(--border)", display: "flex", gap: 8, justifyContent: "flex-end" }}>

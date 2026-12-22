@@ -272,7 +272,7 @@ export default function CohortRollUpPage() {
                                       {cellStars.map((st) => (
                                         <span key={st.participantId} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "3px 9px 3px 3px", borderRadius: "var(--r-pill)", border: "0.5px solid var(--border)", background: "var(--surface)", fontSize: 13 }}>
                                           <span className="ss-avatar teacher sm">{st.initials}</span>
-                                          {st.fullName}
+                                          {st.displayName}
                                         </span>
                                       ))}
                                     </div>

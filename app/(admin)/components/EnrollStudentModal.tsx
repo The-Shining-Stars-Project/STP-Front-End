@@ -8,7 +8,6 @@ import { participantsApi } from "@/lib/api/participants";
 import { describeApiError } from "@/lib/api/client";
 import { useParticipants, usePrograms, queryKeys } from "@/lib/api/hooks";
 import { programTint } from "@/lib/programColor";
-import { starDisplayName } from "@/lib/starName";
 import { useEscapeKey } from "@/lib/useEscapeKey";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import LoadError from "@/app/components/LoadError";
@@ -65,8 +64,8 @@ export default function EnrollStudentModal({
     const q = query.trim().toLowerCase();
     return (participantsQ.data ?? [])
       .filter((p) => p.programId !== programId && p.secondaryProgramId !== programId)
-      .filter((p) => q === "" || p.fullName.toLowerCase().includes(q) || (p.preferredName ?? "").toLowerCase().includes(q))
-      .sort((a, b) => a.fullName.localeCompare(b.fullName));
+      .filter((p) => q === "" || p.displayName.toLowerCase().includes(q) || p.fullName.toLowerCase().includes(q))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName));
   }, [participantsQ.data, programId, query]);
 
   async function enroll(p: ParticipantSummaryDto, kind: "second" | "move") {
@@ -79,8 +78,8 @@ export default function EnrollStudentModal({
       setConfirmMoveId(null);
       setNotice(
         kind === "second"
-          ? `${p.fullName} is now also in ${programName} as their second program. Their main program is still ${p.programName}.`
-          : `Moved ${p.fullName} to ${programName}. They are no longer in ${p.programName}.`
+          ? `${p.displayName} is now also in ${programName} as their second program. Their main program is still ${p.programName}.`
+          : `Moved ${p.displayName} to ${programName}. They are no longer in ${p.programName}.`
       );
       // These caches all hold participant lists or enrolment counts — refetch them (#34). Awaited
       // so the row stays busy until the refreshed list drops the star.
@@ -94,8 +93,8 @@ export default function EnrollStudentModal({
       setError(describeApiError(
         err,
         kind === "second"
-          ? `Couldn't add ${p.fullName} to ${programName}. Try again.`
-          : `Couldn't move ${p.fullName} to ${programName}. Try again.`
+          ? `Couldn't add ${p.displayName} to ${programName}. Try again.`
+          : `Couldn't move ${p.displayName} to ${programName}. Try again.`
       ));
     } finally {
       setBusyId(null);
@@ -160,7 +159,7 @@ export default function EnrollStudentModal({
                     {p.initials}
                   </span>
                   <div className="grow">
-                    <div className="nm">{starDisplayName(p.fullName, p.preferredName)}</div>
+                    <div className="nm">{p.displayName}</div>
                     <div className="sub" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                         <ProgramDot colorHex={colorById.get(p.programId)} />Main: {p.programName}
@@ -206,11 +205,11 @@ export default function EnrollStudentModal({
                 {confirming && (
                   <div
                     role="group"
-                    aria-label={`Confirm moving ${p.fullName}`}
+                    aria-label={`Confirm moving ${p.displayName}`}
                     style={{ marginLeft: 40, padding: "10px 12px", borderRadius: "var(--r-md)", background: "var(--warning-fill)", color: "var(--warning-text)", fontSize: 12, display: "flex", flexDirection: "column", gap: 8 }}
                   >
                     <span>
-                      Move {p.fullName}&apos;s main program from <strong>{p.programName}</strong> to <strong>{programName}</strong>? They will leave {p.programName}
+                      Move {p.displayName}&apos;s main program from <strong>{p.programName}</strong> to <strong>{programName}</strong>? They will leave {p.programName}
                       {p.secondaryProgramName ? ` (their second program, ${p.secondaryProgramName}, stays)` : ""}.
                       {!hasOtherSecond && " To keep them in both, use Add as second program instead."}
                     </span>

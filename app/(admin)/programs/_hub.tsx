@@ -60,6 +60,8 @@ function ManageStaffModal({
       // Assignments feed the program detail and per-teacher program scoping (#34).
       await queryClient.invalidateQueries({ queryKey: ["program-detail", slug] });
       queryClient.invalidateQueries({ queryKey: queryKeys.myPrograms });
+      // The staff list carries each person's programs; the Roster picker sorts and warns by them.
+      queryClient.invalidateQueries({ queryKey: queryKeys.staff, exact: true });
     } catch (err) {
       setError(describeApiError(err, `Couldn't ${isAssigned ? "remove" : "add"} ${s.fullName} — try again.`));
     } finally {
@@ -296,8 +298,8 @@ export default function ProgramHub({ slug }: { slug: ProgramSlug }) {
                     </span>
                     <div className="grow">
                       <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                        <Link href={`/students/${p.id}`} className="nm" style={{ color: "inherit", textDecoration: "none", display: "block", minWidth: 0 }}>
-                          {p.fullName}
+                        <Link href={`/students/${p.id}`} className="nm" style={{ color: "inherit", textDecoration: "none", display: "block", minWidth: 0, whiteSpace: "normal", overflowWrap: "anywhere" }}>
+                          {p.displayName}
                         </Link>
                         {isSecond && (
                           <span style={{ flexShrink: 0, padding: "1px 8px", borderRadius: "var(--r-pill)", border: "0.5px solid var(--border-hover)", fontSize: 11, color: "var(--fg-secondary)", whiteSpace: "nowrap" }}>

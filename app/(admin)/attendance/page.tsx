@@ -29,6 +29,7 @@ import {
 } from "./_components";
 import EmptyState from "../components/EmptyState";
 import EventsPanel from "./_events";
+import { FailedMarksBar, useFailedMarks } from "./_failed-marks";
 
 /** The server's notes, plus any saved on this page while a refetch was in flight. */
 function mergeNotes(server: AttendanceNoteDto[], local: AttendanceNoteDto[]): AttendanceNoteDto[] {
@@ -57,6 +58,9 @@ export default function AttendancePage() {
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const { failed, markFailed, markSaved, clearFailed } = useFailedMarks();
+  // Marks still on their way to the server; Submit waits for them.
+  const savingMarks = useRef(new Set<Promise<void>>());
 
   // note modal
   const [noteFor, setNoteFor] = useState<string | null>(null);
@@ -97,12 +101,14 @@ export default function AttendancePage() {
   function changeDate(d: string) {
     setSelected(null);
     setError(null);
+    clearFailed();
     setAdhocOpen(false);
     setDate(d);
   }
 
   async function openSession(programId: string) {
     setError(null);
+    clearFailed();
     setLoadingRoster(true);
     setFilter("all");
     setQuery("");
@@ -124,6 +130,7 @@ export default function AttendancePage() {
   function backToList() {
     setSelected(null);
     setError(null);
+    clearFailed();
     loadCards(date); // refresh counts/status
   }
 
@@ -131,7 +138,7 @@ export default function AttendancePage() {
   // notesOnly takes just the notes and keeps local statuses, so a mark that is still saving
   // can't flip back to the server's older value.
   const refreshSelected = useCallback(async (notesOnly = false) => {
-    if (!selected) return;
+    if (!selected) return null;
     const roster = await attendanceApi.getProgramSession(selected.programId, date);
     setSelected((s) => {
       // A late response must not reopen a roster the user has since left.
@@ -152,6 +159,7 @@ export default function AttendancePage() {
         entries: roster.entries.map((e) => ({ ...e, notes: mergeNotes(e.notes, localNotes.get(e.recordId) ?? []) })),
       };
     });
+    return roster;
   }, [selected, date]);
 
   async function mark(recordId: string, target: AttendanceStatus) {
@@ -160,27 +168,29 @@ export default function AttendancePage() {
     if (!entry) return;
     const prev = entry.status;
     // Tapping the selected status no longer clears it to Unmarked: on an iPad a double-tap on
-    // Present read as "it didn't take" (client, Sep 2026). A second tap is simply a no-op.
+    // Present read as "it didn't take" (client, Sep 2026). A second tap is simply a no-op;
+    // managers clear a mark with its own button (ClearMarkButton).
     if (prev === target) return;
     const next: AttendanceStatus = target;
 
     setSelected((s) =>
       s ? { ...s, entries: s.entries.map((e) => (e.recordId === recordId ? { ...e, status: next } : e)) } : s
     );
-    try {
-      await attendanceApi.updateRecord(recordId, { status: next });
-    } catch (e) {
+    const saving = attendanceApi.updateRecord(recordId, { status: next }).then(() => markSaved(recordId), (e: unknown) => {
+      // Put back only this tap's own mark. A slow failure can land after a newer mark or a Clear.
       setSelected((s) =>
-        s ? { ...s, entries: s.entries.map((en) => (en.recordId === recordId ? { ...en, status: prev } : en)) } : s
+        s ? { ...s, entries: s.entries.map((en) => (en.recordId === recordId && en.status === next ? { ...en, status: prev } : en)) } : s
       );
-      if (e instanceof ApiError && e.status === 409) {
-        // 409 = submitted-and-locked or an edit collision (#26) — the backend's
-        // message says which; fall back to the lock copy.
-        setError(e.detail ?? "This session was submitted and is now locked.");
-        // The lock message above is what matters; a failed refresh leaves the roster as it was.
-        refreshSelected().catch(() => {});
-      }
-    }
+      const conflict = e instanceof ApiError && e.status === 409;
+      // Say which star and why, or it looks like the button did nothing. 409 = submitted-and-locked
+      // or an edit collision (#26); the API's message says which.
+      markFailed(recordId, entry.displayName, describeApiError(e, conflict ? "This session was submitted and is now locked." : "Mark them again."));
+      // The message above is what matters; a failed refresh leaves the roster as it was.
+      if (conflict) refreshSelected().catch(() => {});
+    });
+    savingMarks.current.add(saving);
+    await saving;
+    savingMarks.current.delete(saving);
   }
 
   function openNote(recordId: string) {
@@ -229,6 +239,14 @@ export default function AttendancePage() {
     )) return;
     setSubmitting(true);
     try {
+      // Read the roster again first: a coordinator may have cleared a mark from another device since
+      // this page loaded, and submitting would lock that star in with no mark.
+      await Promise.all(savingMarks.current);
+      const blank = (await refreshSelected())?.entries.filter((e) => e.status === "Unmarked") ?? [];
+      if (blank.length > 0) {
+        setError(`Not submitted: ${blank.map((e) => e.displayName).join(", ")} ${blank.length === 1 ? "has" : "have"} no mark. Mark ${blank.length === 1 ? "that star" : "those stars"}, then submit.`);
+        return;
+      }
       await attendanceApi.submitSession(selected.sessionId);
       setSelected((s) => (s ? { ...s, status: "submitted" } : s));
       setError(null);
@@ -282,7 +300,10 @@ export default function AttendancePage() {
         if (filter === "rescheduled" && e.status !== "Rescheduled") return false;
         if (filter === "not scheduled" && e.status !== "NotScheduled") return false;
         if (filter === "unmarked" && e.status !== "Unmarked") return false;
-        if (query && !e.fullName.toLowerCase().includes(query.toLowerCase().trim())) return false;
+        if (query) {
+          const q = query.toLowerCase().trim();
+          if (!e.displayName.toLowerCase().includes(q) && !e.fullName.toLowerCase().includes(q)) return false;
+        }
         return true;
       }),
     [entries, filter, query]
@@ -346,8 +367,10 @@ export default function AttendancePage() {
             <EventsPanel canManage={canManage} />
           ) : (
           <>
+          <FailedMarksBar failed={failed} onDismiss={clearFailed} />
           {error && (
             <div
+              role="alert"
               style={{
                 display: "flex", alignItems: "center", gap: 8, marginBottom: "var(--space-4)",
                 padding: "9px 12px", borderRadius: "var(--r-md)", fontSize: 13,

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { parseLocalDate, localDateKey } from "@/lib/format";
 import { programTint } from "@/lib/programColor";
+import { raisesRenewalAlerts } from "@/lib/starStatus";
 import {
   Plus,
   TrendingUp,
@@ -129,6 +130,7 @@ export default function DashboardPage() {
     // POS authorizations and IPPs expiring within a month (or already expired) — in-app notification.
     for (const p of participants) {
       if (items.length >= 5) break;
+      if (!raisesRenewalAlerts(p.status)) continue;
       for (const [iso, label] of [[p.authorizationExpiry, "POS authorization"], [p.ippExpiry, "IPP"]] as const) {
         if (!iso || items.length >= 5) continue;
         const days = Math.ceil((parseDate(iso).getTime() - Date.now()) / 86_400_000);
@@ -136,8 +138,8 @@ export default function DashboardPage() {
         items.push({
           severity: days < 0 ? "danger" : "warning",
           txt: days < 0
-            ? `${p.fullName} — ${label} expired`
-            : `${p.fullName} — ${label} expires in ${days} day${days === 1 ? "" : "s"}`,
+            ? `${p.displayName} — ${label} expired`
+            : `${p.displayName} — ${label} expires in ${days} day${days === 1 ? "" : "s"}`,
           sub: `${p.programName} · renew ${label}`,
           act: "Review",
           href: `/students/${p.id}`,
@@ -171,7 +173,7 @@ export default function DashboardPage() {
       if (!due || due.daysUntil > 31) continue;
       items.push({
         severity: "warning",
-        txt: `${p.fullName} — ${due.label} due in ${due.daysUntil} day${due.daysUntil === 1 ? "" : "s"}`,
+        txt: `${p.displayName} — ${due.label} due in ${due.daysUntil} day${due.daysUntil === 1 ? "" : "s"}`,
         sub: `Pathways · due ${due.due}`,
         act: "Review",
         href: `/students/${p.id}`,
@@ -257,7 +259,7 @@ export default function DashboardPage() {
         .slice(0, 5)
         .map((p) => ({
           initials: p.initials,
-          name: p.fullName,
+          name: p.displayName,
           sub: p.programName,
           badge: STATUS_BADGE[p.status],
         })),

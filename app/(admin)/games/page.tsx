@@ -428,7 +428,7 @@ export default function GamesLibraryPage() {
                   {confirmDelete ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: "var(--fs-meta)", color: "var(--fg-secondary)" }}>
                       <span>
-                        Delete <strong>{selected.name}</strong> from Curriculum Resources? This can&apos;t be undone.
+                        Delete <strong>{selected.name}</strong>{" "}from Curriculum Resources? This can&apos;t be undone.
                         {detail.modifications.length > 0 && ` Its ${detail.modifications.length} logged modification${detail.modifications.length === 1 ? "" : "s"} are kept but unlinked.`}
                         {" "}If it was promoted from an idea, the idea returns to To Develop.
                       </span>

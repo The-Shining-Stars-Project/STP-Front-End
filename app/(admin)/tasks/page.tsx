@@ -93,6 +93,19 @@ const TASK_STATUS_MAP: Record<string, TaskStatus> = {
 /** Open (default) hides finished work — tasks marked Done and projects marked done. */
 type StatusView = "open" | "done" | "all";
 
+/**
+ * Soonest due first, tasks with no date last (client, Oct 2026: project tasks came up in no
+ * particular order). dueIso is yyyy-MM-dd, so comparing the text compares the dates.
+ */
+function byDueDate(a: Task, b: Task): number {
+  if (a.dueIso !== b.dueIso) {
+    if (!a.dueIso) return 1;
+    if (!b.dueIso) return -1;
+    return a.dueIso.localeCompare(b.dueIso);
+  }
+  return a.name.localeCompare(b.name, undefined, { numeric: true });
+}
+
 const PRIO_MAP: Record<string, Prio> = {
   High:   "high",
   Medium: "med",
@@ -143,7 +156,9 @@ const UNASSIGNED = "unassigned";
 function formatDueDate(dateStr: string | null): string {
   if (!dateStr) return "—";
   const d = parseLocalDate(dateStr);
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  // Lists are in date order, so another year has to say so: "Dec 18, Jan 8, Dec 17" looked unsorted.
+  const otherYear = d.getFullYear() !== new Date().getFullYear();
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(otherYear && { year: "numeric" }) });
 }
 
 function dtoToTask(dto: ProjectTaskDto, staffList: StaffSummaryDto[]): Task {
@@ -723,7 +738,8 @@ export default function TasksPage() {
               if (overdueOnly && !(t.overdue || t.status === "overdue")) return false;
               if (grabBagOnly && !isGrabBag(t)) return false;
               return true;
-            });
+            })
+            .sort((a, b) => byDueDate(a.t, b.t));
 
           if (flat.length === 0) return (
             <div style={{ padding: "40px 0", textAlign: "center", color: "var(--fg-tertiary)", fontSize: 13 }}>
@@ -800,7 +816,8 @@ export default function TasksPage() {
           // shows everything it had.
           const rows = p.tasks.filter((t) => matchesAssignee(t)
             && (statusView === "done" && p.status[0] === "done" ? true : matchesStatusView(t))
-            && (!grabBagOnly || isGrabBag(t)));
+            && (!grabBagOnly || isGrabBag(t)))
+            .sort(byDueDate);
           return (
             <div className={`proj${isCollapsed(p.id) ? " is-collapsed" : ""}`} key={p.id}>
               <div className="proj-head" onClick={() => toggleProject(p.id)}>

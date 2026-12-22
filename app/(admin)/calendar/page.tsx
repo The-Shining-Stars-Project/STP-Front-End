@@ -823,7 +823,7 @@ export default function CalendarPage() {
                         >
                           <span className="dnum">{d.date.getDate()}</span>
                           {evs.map((e) => (
-                            <span key={`${e.id}:${e.date}`} className={evtClass(e)} title={eventTitle(e)} style={{ ...evtStyle(e), whiteSpace: "normal" }}>
+                            <span key={`${e.id}:${e.date}`} className={evtClass(e)} title={eventTitle(e)} style={{ ...evtStyle(e), whiteSpace: "normal", overflowWrap: "anywhere" }}>
                               {repeatGlyph(e)}{e.timeRange ? `${e.timeRange} · ` : ""}{e.title}
                             </span>
                           ))}

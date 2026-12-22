@@ -25,6 +25,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { attendanceLabel, isManagementStatus } from "@/lib/attendanceStatus";
+import ClearMarkButton from "./_clear-mark";
 import { useEscapeKey } from "@/lib/useEscapeKey";
 import type {
   ScheduledSessionDto,
@@ -110,10 +111,10 @@ export function NoteModal({
         <div
           style={{ position: "fixed", inset: 0, background: "rgba(43,42,38,.4)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 200, padding: "var(--space-4)" }}
         >
-          <div role="dialog" aria-modal="true" ref={panelRef} aria-label={`Notes for ${entry.fullName}`} style={{ background: "var(--surface)", borderRadius: 12, padding: 24, width: "min(460px, calc(100vw - 32px))", display: "flex", flexDirection: "column", gap: 16, border: "0.5px solid var(--border-hover)", maxHeight: "90vh", overflowY: "auto" }}>
+          <div role="dialog" aria-modal="true" ref={panelRef} aria-label={`Notes for ${entry.displayName}`} style={{ background: "var(--surface)", borderRadius: 12, padding: 24, width: "min(460px, calc(100vw - 32px))", display: "flex", flexDirection: "column", gap: 16, border: "0.5px solid var(--border-hover)", maxHeight: "90vh", overflowY: "auto" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
               <div>
-                <h3 style={{ fontSize: 15, fontWeight: 500, margin: "0 0 3px" }}>{entry.fullName}</h3>
+                <h3 style={{ fontSize: 15, fontWeight: 500, margin: "0 0 3px" }}>{entry.displayName}</h3>
                 <div style={{ fontSize: 12, color: "var(--fg-tertiary)" }}>
                   {dateLabel}
                 </div>
@@ -328,7 +329,7 @@ export function RosterView({
   locked: boolean;
   total: number; present: number; absent: number; marked: number;
   rescheduled?: number; notScheduled?: number;
-  /** Shows the Rescheduled / Not scheduled buttons (coordinators and admins). */
+  /** Shows the Rescheduled / Not scheduled and Clear buttons (coordinators and admins). */
   canManage?: boolean;
   filter: Filter; setFilter: (f: Filter) => void;
   query: string; setQuery: (q: string) => void;
@@ -512,13 +513,13 @@ export function RosterView({
                   {total === 0 ? "No active stars in this program." : "No stars match this filter."}
                 </td></tr>
               ) : visibleEntries.map((r) => (
-                <tr key={r.recordId} style={{ borderBottom: "0.5px solid var(--border)" }}>
+                <tr key={r.recordId} data-mark-row style={{ borderBottom: "0.5px solid var(--border)" }}>
                   <td style={{ padding: "10px 16px" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                       <span className="ss-avatar sm" style={{ background: `var(--${r.programSlug}-fill)`, color: `var(--${r.programSlug})`, border: `0.5px solid var(--${r.programSlug}-border)` }}>
                         {r.initials}
                       </span>
-                      <div style={{ fontSize: 13, fontWeight: 500 }}>{r.fullName}</div>
+                      <div data-mark-name tabIndex={-1} style={{ fontSize: 13, fontWeight: 500 }}>{r.displayName}</div>
                     </div>
                   </td>
                   <td style={{ padding: "10px 16px", textAlign: "center" }}>
@@ -530,7 +531,8 @@ export function RosterView({
                             key={o.key}
                             className={`ss-att-btn ${o.cls}${r.status === o.key ? " is-selected" : ""}`}
                             title={locked ? "Session submitted — locked" : o.label}
-                            aria-label={`${o.label}: ${r.fullName}`}
+                            aria-label={`${o.label}: ${r.displayName}`}
+                            aria-pressed={r.status === o.key}
                             disabled={locked}
                             style={locked ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
                             onClick={() => onMark(r.recordId, o.key)}
@@ -542,6 +544,9 @@ export function RosterView({
                       {/* A teacher can see (not change) a management status a coordinator set. */}
                       {!canManage && isManagementStatus(r.status) && (
                         <span className="ss-chip is-active" title="Set by a coordinator or admin">{attendanceLabel(r.status)}</span>
+                      )}
+                      {canManage && !locked && (
+                        <ClearMarkButton starName={r.displayName} status={r.status} onClear={() => onMark(r.recordId, "Unmarked")} />
                       )}
                     </div>
                   </td>

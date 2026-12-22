@@ -2,7 +2,7 @@
 
 import { localDateKey, localMonthKey } from "@/lib/format";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, Check, Plus, Search, Users, X, RotateCcw, Trash2 } from "lucide-react";
 import { attendanceLabel, isManagementStatus } from "@/lib/attendanceStatus";
 import { eventsApi } from "@/lib/api/events";
@@ -11,6 +11,8 @@ import { ApiError, describeApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { useEscapeKey } from "@/lib/useEscapeKey";
 import EmptyState from "../components/EmptyState";
+import ClearMarkButton from "./_clear-mark";
+import { FailedMarksBar, useFailedMarks } from "./_failed-marks";
 import type {
   AttendanceStatus,
   EventCandidateDto,
@@ -58,6 +60,9 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
   // An outage must not render as "no events" — the same distinction the class view draws.
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { failed, markFailed, markSaved, clearFailed } = useFailedMarks();
+  // The last mark still saving for each record; removing a star waits for theirs.
+  const savingMarks = useRef(new Map<string, Promise<void>>());
 
   const [selected, setSelected] = useState<EventRosterDto | null>(null);
   const [creating, setCreating] = useState(false);
@@ -84,20 +89,25 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
     setError(describeApiError(e, fallback));
   }
 
-  async function mark(recordId: string, status: AttendanceStatus, siteId: string | null) {
+  function mark(entry: EventRosterDto["entries"][number], status: AttendanceStatus) {
     if (!selected) return;
-    setError(null);
-    // Optimistic, matching the class view — a register is marked at speed.
-    setSelected((prev) => prev && {
+    const { recordId } = entry;
+    const eventId = selected.event.id;
+    const setStatus = (to: AttendanceStatus, onlyIf?: AttendanceStatus) => setSelected((prev) => prev && {
       ...prev,
-      entries: prev.entries.map((e) => (e.recordId === recordId ? { ...e, status } : e)),
+      entries: prev.entries.map((e) => (e.recordId === recordId && (!onlyIf || e.status === onlyIf) ? { ...e, status: to } : e)),
     });
-    try {
-      await eventsApi.updateRecord(recordId, { status, siteId });
-    } catch (e) {
-      fail(e, "Couldn't save that mark.");
-      openEvent(selected.event.id); // resync from the server
-    }
+    // Optimistic, matching the class view — a register is marked at speed.
+    setStatus(status);
+    const saving = eventsApi.updateRecord(recordId, { status, siteId: entry.siteId }).then(() => markSaved(recordId), (err: unknown) => {
+      // Put back only this tap's own mark, and say which star and why.
+      setStatus(entry.status, status);
+      markFailed(recordId, entry.participantName, describeApiError(err, "Mark them again."));
+      // Then take the server's version, unless the user has since left this event.
+      eventsApi.roster(eventId).then((r) => setSelected((s) => (s?.event.id === eventId ? r : s))).catch(() => {});
+    });
+    savingMarks.current.set(recordId, saving);
+    void saving.then(() => { if (savingMarks.current.get(recordId) === saving) savingMarks.current.delete(recordId); });
   }
 
   async function submit() {
@@ -132,9 +142,11 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
     } catch (e) { setConfirmDelete(false); fail(e, "Couldn't delete this event."); }
   }
 
-  async function removeStar(participantId: string) {
+  async function removeStar(participantId: string, recordId: string) {
     if (!selected) return;
     try {
+      // "Clear, then remove" in quick succession: the API refuses a star whose clear hasn't landed.
+      await savingMarks.current.get(recordId);
       await eventsApi.removeParticipant(selected.event.id, participantId);
       openEvent(selected.event.id);
     } catch (e) { fail(e, "Couldn't remove that star."); }
@@ -146,10 +158,11 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
     const locked = ev.status === "Submitted";
     return (
       <>
+        <FailedMarksBar failed={failed} onDismiss={clearFailed} />
         {error && <ErrorBar text={error} onClose={() => setError(null)} />}
 
         <button type="button" className="ss-btn" style={{ marginBottom: "var(--space-3)" }}
-          onClick={() => { setSelected(null); setConfirmDelete(false); loadEvents(); }}>
+          onClick={() => { setSelected(null); setConfirmDelete(false); clearFailed(); loadEvents(); }}>
           ← All events
         </button>
 
@@ -160,9 +173,10 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
             <span className="ss-chip">{ev.category}</span>
             <span style={{ fontSize: 13, color: "var(--fg-tertiary)" }}>{prettyDay(ev.date)}</span>
             {ev.sites.map((s) => <span key={s.id} className="ss-chip">{s.name}</span>)}
-            <span style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
+            <span style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
               <span style={{ fontSize: 13, color: "var(--fg-tertiary)" }}>
-                {ev.markedCount} of {ev.totalCount} marked
+                {/* Counted from the rows, so it moves as stars are marked and cleared. */}
+                {selected.entries.filter((e) => e.status !== "Unmarked").length} of {selected.entries.length} marked
               </span>
               {canManage && !locked && (
                 <>
@@ -202,20 +216,23 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                 {selected.entries.map((e) => (
-                  <div key={e.recordId}
+                  <div key={e.recordId} data-mark-row
                     style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", border: "0.5px solid var(--border)", borderRadius: "var(--r-md)", background: "var(--surface)", flexWrap: "wrap" }}>
                     <span className="ss-avatar teacher sm">{e.participantInitials}</span>
-                    <span style={{ fontSize: "var(--fs-body)" }}>{e.participantName}</span>
+                    <span data-mark-name tabIndex={-1} style={{ fontSize: "var(--fs-body)" }}>{e.participantName}</span>
                     <span className="ss-chip">{e.programName}</span>
                     {e.siteName && <span style={{ fontSize: 12, color: "var(--fg-tertiary)" }}>{e.siteName}</span>}
 
-                    <span style={{ marginLeft: "auto", display: "flex", gap: 6, alignItems: "center" }}>
+                    {/* Wraps: on a phone the last buttons (Clear, remove) were cut off by the card's edge. */}
+                    <span style={{ marginLeft: "auto", display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 6, alignItems: "center" }}>
                       {(["Present", "Absent", "Rescheduled", "NotScheduled"] as const)
                         .filter((st) => canManage || !isManagementStatus(st))
                         .map((st) => (
                         <button key={st} type="button"
                           disabled={locked || !e.canMark}
-                          onClick={() => mark(e.recordId, st, e.siteId)}
+                          onClick={() => mark(e, st)}
+                          aria-label={`${attendanceLabel(st)}: ${e.participantName}`}
+                          aria-pressed={e.status === st}
                           className={`ss-chip${e.status === st ? " is-active" : ""}`}
                           title={isManagementStatus(st) ? "Counts as marked; left out of attendance rates" : undefined}
                           style={{ cursor: locked || !e.canMark ? "not-allowed" : "pointer", opacity: locked || !e.canMark ? 0.5 : 1 }}>
@@ -225,12 +242,15 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
                       {!canManage && isManagementStatus(e.status) && (
                         <span className="ss-chip is-active" title="Set by a coordinator or admin">{attendanceLabel(e.status)}</span>
                       )}
+                      {canManage && !locked && e.canMark && (
+                        <ClearMarkButton starName={e.participantName} status={e.status} onClear={() => mark(e, "Unmarked")} />
+                      )}
                       {canManage && !locked && (
                         <button type="button"
-                          onClick={() => removeStar(e.participantId)}
+                          onClick={() => removeStar(e.participantId, e.recordId)}
                           disabled={e.status !== "Unmarked"}
                           title={e.status !== "Unmarked"
-                            ? "Set back to Unmarked before removing."
+                            ? "Clear their mark before removing them."
                             : `Remove ${e.participantName} from this event`}
                           aria-label={`Remove ${e.participantName}`}
                           style={{ border: "none", background: "none", cursor: e.status !== "Unmarked" ? "not-allowed" : "pointer", color: "var(--fg-tertiary)", opacity: e.status !== "Unmarked" ? 0.35 : 1, display: "inline-flex" }}>
@@ -261,6 +281,8 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
   // ── list view ───────────────────────────────────────────────────────────────
   return (
     <>
+      {/* A mark can still be saving when they come back here. */}
+      <FailedMarksBar failed={failed} onDismiss={clearFailed} />
       {error && <ErrorBar text={error} onClose={() => setError(null)} />}
 
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: "var(--space-3)", flexWrap: "wrap" }}>
@@ -320,7 +342,7 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
 
 function ErrorBar({ text, onClose }: { text: string; onClose: () => void }) {
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: "var(--space-4)", padding: "9px 12px", borderRadius: "var(--r-md)", fontSize: 13, background: "var(--danger-fill)", color: "var(--danger-text)", border: "0.5px solid var(--danger-border)" }}>
+    <div role="alert" style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: "var(--space-4)", padding: "9px 12px", borderRadius: "var(--r-md)", fontSize: 13, background: "var(--danger-fill)", color: "var(--danger-text)", border: "0.5px solid var(--danger-border)" }}>
       <X style={{ width: 14, height: 14 }} />
       {text}
       <button type="button" onClick={onClose} aria-label="Dismiss"
@@ -443,7 +465,7 @@ function AddStarsModal({
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return candidates.filter((c) => !q || c.fullName.toLowerCase().includes(q) || c.programName.toLowerCase().includes(q));
+    return candidates.filter((c) => !q || c.displayName.toLowerCase().includes(q) || c.fullName.toLowerCase().includes(q) || c.programName.toLowerCase().includes(q));
   }, [candidates, query]);
 
   async function save() {
@@ -493,7 +515,7 @@ function AddStarsModal({
                 })}
                 style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 10px", borderRadius: "var(--r-md)", border: `0.5px solid ${on ? "var(--primary)" : "var(--border)"}`, background: on ? "var(--primary-fill)" : "var(--surface)", cursor: c.alreadyAdded ? "not-allowed" : "pointer", opacity: c.alreadyAdded ? 0.45 : 1, font: "inherit", color: "var(--fg)", textAlign: "left" }}>
                 <span className="ss-avatar teacher sm">{c.initials}</span>
-                <span style={{ fontSize: "var(--fs-body)" }}>{c.fullName}</span>
+                <span style={{ fontSize: "var(--fs-body)" }}>{c.displayName}</span>
                 <span className="ss-chip">{c.programName}</span>
                 {c.alreadyAdded && <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--fg-tertiary)" }}>already added</span>}
                 {on && !c.alreadyAdded && <Check style={{ marginLeft: "auto", width: 14, height: 14, color: "var(--primary)" }} />}

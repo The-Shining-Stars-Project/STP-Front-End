@@ -269,9 +269,11 @@ button.chk { cursor: pointer; }
 
 /* month grid */
 .cal-grid { background: var(--surface); border: var(--bw) solid var(--border); border-radius: var(--r-lg); overflow: hidden; }
-.cal-dow { display: grid; grid-template-columns: repeat(7, 1fr); border-bottom: var(--bw) solid var(--border); background: var(--bg-secondary); }
+/* The weekday names and the days are two separate grids, so the columns must not size to what is in
+   them: plain 1fr grew under a long event title and slid the days out from under their names. */
+.cal-dow { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-bottom: var(--bw) solid var(--border); background: var(--bg-secondary); }
 .cal-dow div { padding: var(--space-2) var(--space-3); font-size: var(--fs-label); text-transform: uppercase; letter-spacing: var(--ls-label); color: var(--fg-secondary); font-weight: var(--w-medium); }
-.cal-weeks { display: grid; grid-template-columns: repeat(7, 1fr); }
+.cal-weeks { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .cal-cell { min-height: 104px; padding: var(--space-2); border-right: var(--bw) solid var(--border); border-bottom: var(--bw) solid var(--border); display: flex; flex-direction: column; gap: 3px; }
 .cal-cell:nth-child(7n) { border-right: none; }
 .cal-weeks > .cal-cell:nth-last-child(-n+7) { border-bottom: none; }
@@ -300,7 +302,7 @@ button.chk { cursor: pointer; }
 .cal-detail { display: flex; flex-direction: column; gap: var(--space-4); }
 .cal-detail .section { padding: var(--space-4); }
 .detail-h { font-size: var(--fs-h3); font-weight: var(--w-medium); margin-bottom: var(--space-3); }
-.evt-card { border: var(--bw) solid var(--border); border-radius: var(--r-md); padding: var(--space-3); display: flex; flex-direction: column; gap: 6px; }
+.evt-card { overflow-wrap: anywhere; border: var(--bw) solid var(--border); border-radius: var(--r-md); padding: var(--space-3); display: flex; flex-direction: column; gap: 6px; }
 .evt-card .et { display: flex; align-items: center; gap: 6px; font-size: var(--fs-body); font-weight: var(--w-medium); }
 .evt-card .em { display: flex; align-items: center; gap: 6px; font-size: var(--fs-meta); color: var(--fg-secondary); }
 .evt-card .em svg { width: 12px; height: 12px; }
@@ -568,6 +570,7 @@ button.chk { cursor: pointer; }
   .form-layout,
   .tch-grid { grid-template-columns: 1fr; }
   .cal-grid { overflow-x: auto; }
+  .cal-dow, .cal-weeks { min-width: 700px; } /* readable days on a phone; names and days scroll together */
 }
 
 /* ---- Small tablets / large phones ---- */

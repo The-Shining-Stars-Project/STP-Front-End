@@ -374,7 +374,7 @@ export default function ReportsPage() {
                 <tbody>
                   {report.starAttendance.map((s) => (
                     <tr key={s.participantId} style={{ borderBottom: "0.5px solid var(--border)" }}>
-                      <td style={td}>{s.name}</td>
+                      <td style={td}>{s.displayName}</td>
                       <td style={td}>
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                           <span className={`ss-dot ${s.programSlug}`} />

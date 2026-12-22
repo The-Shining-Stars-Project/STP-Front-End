@@ -15,7 +15,6 @@ import { isTeachingRole } from "@/lib/staffRoles";
 import { programTint } from "@/lib/programColor";
 import { Skeleton } from "../components/Skeleton";
 import ProgramPills from "../components/ProgramPills";
-import { starDisplayName } from "@/lib/starName";
 import StarStatusFilter, { DEFAULT_STAR_STATUS_FILTER, starStatusMatches, type StarStatusFilterValue } from "../components/StarStatusFilter";
 import type {
   ProgramSummaryDto,
@@ -57,12 +56,6 @@ function dueDayFor(meetingDays: string | undefined): (typeof DAY_ORDER)[number] 
 function termOfMonth(monthKey: string) {
   const [y, m] = monthKey.split("-").map(Number);
   return { year: y, quarter: Math.floor((m - 1) / 3) + 1 };
-}
-
-/** "2026-10" → "October 2026". */
-function monthLabel(monthKey: string): string {
-  const [y, m] = monthKey.split("-").map(Number);
-  return new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
 }
 
 // Stable fallbacks, so a list that hasn't loaded yet doesn't change identity every render.
@@ -124,16 +117,15 @@ export default function WeeklyDataPage() {
 
   const term = termOfMonth(month);
   const termLabel = `Q${term.quarter} ${term.year}`;
-  const monthName = monthLabel(month);
   // Bumped by "Try again" so a retry re-requests (and reads as loading) even for the same term.
   const [attempt, setAttempt] = useState(0);
 
   // The month's Per-Star Plans, fetched once per program the viewer can see (not just the one
   // in view, so the program pills never refetch and "before any filter" totals stay whole). A
-  // plan row's Assigned staff is the star's owner IN THAT PROGRAM: the API falls back plan →
-  // this quarter's roster → an earlier plan → an earlier roster, and the roster steps are per
-  // enrolment, so a dual-enrolled star can have their Part-time teacher on one row and their
-  // Pathways teacher on the other (Chris/Skyler, Oct 2026). Each program's rows are exactly what
+  // plan row's Assigned staff is the star's owner IN THAT PROGRAM, and the Roster decides it: this
+  // quarter's row, else the latest earlier quarter's. Roster rows are per enrolment, so a
+  // dual-enrolled star can have their Part-time teacher on one row and their Pathways teacher on
+  // the other (Oct 2026). Each program's rows are exactly what
   // Per-Star Planning shows under that program's pill, so the two pages agree for every viewer.
   // The plan's primary tier is also what the Tier chips filter on (one plan per star).
   const programIds = programs.map((p) => p.id).join(",");
@@ -178,7 +170,7 @@ export default function WeeklyDataPage() {
         .filter((p) => (p.programId === program.id || p.secondaryProgramId === program.id))
         .filter((p) => starStatusMatches(p.status, statusFilter))
         .filter((p) => tierFilter === null || tierByStar.get(p.id) === tierFilter)
-        .sort((a, b) => a.fullName.localeCompare(b.fullName)),
+        .sort((a, b) => a.displayName.localeCompare(b.displayName)),
     })),
     [programsInView, allParticipants, statusFilter, tierFilter, tierByStar]
   );
@@ -391,7 +383,7 @@ export default function WeeklyDataPage() {
               const count = countByStaff.get(m.id) ?? 0;
               return (
                 <button key={m.id} type="button" className={`ss-chip${staffFilter === m.id ? " is-active" : ""}`} aria-pressed={staffFilter === m.id} style={{ cursor: "pointer" }} onClick={() => changeStaff(staffFilter === m.id ? "" : m.id)}
-                  title={`${count} star${count === 1 ? "" : "s"} assigned for ${termLabel} / ${monthName}, with the current filters`}>
+                  title={`${count} star${count === 1 ? "" : "s"} assigned for ${termLabel}, with the current filters`}>
                   {m.id === myStaffId ? "My stars" : m.fullName}
                   <span style={{ opacity: 0.7, marginLeft: 4 }}>{count}</span>
                 </button>
@@ -402,9 +394,9 @@ export default function WeeklyDataPage() {
             )}
           </div>
           <div style={{ fontSize: "var(--fs-meta)", color: "var(--fg-tertiary)" }}>
-            A teacher&apos;s chip counts the stars assigned to them in <Link href="/planning" style={linkStyle}>Per-Star Planning</Link> for {monthName},
-            else on the <Link href="/roster" style={linkStyle}>Roster</Link> for {termLabel} (or carried over from an earlier month or quarter). A star in two programs
-            counts under each program&apos;s own assignment. Counts follow the status, program and tier filters.
+            A teacher&apos;s chip counts the stars assigned to them on the <Link href="/roster" style={linkStyle}>Roster</Link> for {termLabel}. If
+            that quarter has nothing set for a star yet, the star stays with the teacher from their most recent earlier quarter. A star in
+            two programs counts under each program&apos;s own assignment. Counts follow the status, program and tier filters.
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             <span className="ss-label" style={{ color: "var(--fg-tertiary)", marginRight: 2 }}>Program</span>
@@ -439,13 +431,15 @@ export default function WeeklyDataPage() {
           </div>
         ) : filtersWaiting ? (
           <div style={emptyNote}>
-            The {staffFilter ? "Staff" : "Tier"} filter needs the staff assignments, which didn&apos;t load. Use &ldquo;Try again&rdquo; above, or
+            The {staffFilter ? "Staff" : "Tier"}{" "}filter needs the staff assignments, which didn&apos;t load. Use &ldquo;Try again&rdquo; above, or
             choose &ldquo;All stars&rdquo;{tierFilter ? " and clear the tier" : ""} to see every star.
           </div>
         ) : staffFilter && ownedTotal === 0 ? (
           <div style={emptyNote}>
-            No stars are assigned to {staffName} for {termLabel} / {monthName}. Set Assigned staff on
-            the <Link href="/roster" style={linkStyle}>Roster</Link> or <Link href="/planning" style={linkStyle}>Per-Star Planning</Link>.
+            No stars are assigned to {staffName} for {termLabel}.{" "}
+            {canManage
+              ? <>Set Assigned staff on the <Link href="/roster" style={linkStyle}>Roster</Link>.</>
+              : <>Coordinators and admins set Assigned staff on the <Link href="/roster" style={linkStyle}>Roster</Link>.</>}
           </div>
         ) : totalStars === 0 ? (
           <div style={emptyNote}>
@@ -572,7 +566,7 @@ function ProgramSection({
         return draft.has(key) ? draft.get(key) !== null : scores.has(key);
       });
       if (scored) done++;
-      else missing.push(p.fullName);
+      else missing.push(p.displayName);
     }
     // Overdue only for a week that has actually finished — flagging the current week as late
     // on its own due day, before the class has happened, would be nagging rather than useful.
@@ -728,7 +722,7 @@ function ProgramSection({
                   <td style={{ padding: "6px 12px", whiteSpace: "nowrap" }}>
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                       <span className="ss-avatar teacher sm">{p.initials}</span>
-                      <span style={{ fontSize: "var(--fs-body)" }}>{starDisplayName(p.fullName, p.preferredName)}</span>
+                      <span style={{ fontSize: "var(--fs-body)" }}>{p.displayName}</span>
                       {p.programId !== program.id && (
                         <span className="ss-meta" style={{ color: "var(--fg-tertiary)" }} title="Dual enrollment — primary program is elsewhere">also enrolled</span>
                       )}
@@ -742,7 +736,7 @@ function ProgramSection({
                       <td key={f.subSkillId} style={{ padding: "4px 8px", textAlign: "center" }}>
                         <select value={value} onChange={(e) => onScore(p.id, f.subSkillId, (e.target.value || null) as DataScore | null)}
                           style={pending ? { ...cellSelect, borderColor: "var(--warning)", background: "color-mix(in srgb, var(--warning) 12%, var(--surface))" } : cellSelect}
-                          aria-label={`${p.fullName} — ${f.subSkillName}${pending ? " (unsaved)" : ""}`}>
+                          aria-label={`${p.displayName} — ${f.subSkillName}${pending ? " (unsaved)" : ""}`}>
                           <option value="">–</option>
                           {SCORES.map((sc) => <option key={sc.value} value={sc.value}>{sc.short}</option>)}
                         </select>
