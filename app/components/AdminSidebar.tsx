@@ -29,12 +29,15 @@ import {
   LogOut,
   UserCog,
   HeartHandshake,
+  Bug,
+  LifeBuoy,
   ChevronDown,
   type LucideIcon,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { initialsOf } from "@/lib/format";
+import ReportProblemModal from "./ReportProblemModal";
 
 type NavItem = {
   href: string;
@@ -92,6 +95,7 @@ const SECTIONS: NavSection[] = [
       { href: "/staff", label: "Onboarding", icon: UserCheck, adminOnly: true },
       { href: "/reports", label: "Reports", icon: BarChart3, adminOnly: true },
       { href: "/audit", label: "Audit Log", icon: ScrollText, adminOnly: true },
+      { href: "/bug-reports", label: "Bug Reports", icon: Bug, adminOnly: true },
       { href: "/settings", label: "Settings", icon: Settings, adminOnly: true },
     ],
   },
@@ -102,6 +106,7 @@ export default function AdminSidebar() {
   const router = useRouter();
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
+  const [reporting, setReporting] = useState(false);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>(
     () => Object.fromEntries(SECTIONS.map((s) => [s.label, false]))
   );
@@ -228,6 +233,13 @@ export default function AdminSidebar() {
         })}
       </div>
 
+      {/* Always visible, unlike the collapsed sections above. The sidebar also sits outside the
+          page error boundary, so this still works on a page that crashed. */}
+      <button type="button" className="ss-nav-item adm-report-btn" onClick={() => { setOpen(false); setReporting(true); }}>
+        <LifeBuoy className="ss-nav-icon" />
+        <span className="ss-nav-label">Report a problem</span>
+      </button>
+
       <div className="adm-foot">
         <Link
           href="/account"
@@ -257,6 +269,8 @@ export default function AdminSidebar() {
         </button>
       </div>
       </nav>
+      {/* Outside the nav: its transform on tablets would trap a fixed-position dialog. */}
+      {reporting && <ReportProblemModal onClose={() => setReporting(false)} />}
     </>
   );
 }

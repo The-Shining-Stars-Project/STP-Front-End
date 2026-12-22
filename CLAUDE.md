@@ -73,6 +73,12 @@ route protection lives in `proxy.ts`, not `middleware.ts`.
 - A teacher only sees their programs' stars. An empty screen for a teacher usually means an
   unlinked staff record, not a bug.
 - Dual-enrolled stars show under both programs (match `programId` OR `secondaryProgramId`).
+- **Report a problem** sits in the sidebar for everyone; `/bug-reports` is Admin-only. The form sends
+  the page, screen size and `lib/recentFailures` (kept in memory, cleared at sign-in and sign-out:
+  classrooms share an iPad). Never put a query string or star data in `recordFailure`.
+- **Uploads are capped at 10 MB** (`MAX_UPLOAD_BYTES` in `lib/files`), matching the API. Next cuts a
+  proxied body at `experimental.proxyClientMaxBodySize` in `next.config.ts` (11 MB), so raise all
+  three together.
 - Assigned-staff pickers and teacher chips (Roster, Per-Star Planning, Weekly Data) list
   teaching staff only (`isTeachingRole`: Teacher, Teacher Assistant), so admins and coordinators
   don't "populate in data". A dual-enrolled star's row only takes staff assigned to that row's program.

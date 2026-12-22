@@ -58,6 +58,11 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Next buffers every proxied request body and cuts it off at 10 MB by default, which leaves
+  // the API a truncated upload. 11 MB lets a file right at the CRM's 10 MB limit through with
+  // its multipart wrapping, and matches the API's own request limit.
+  experimental: { proxyClientMaxBodySize: "11mb" },
+
   async rewrites() {
     return [
       {

@@ -23,6 +23,7 @@ import {
 
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import { timestampLabel } from "@/lib/format";
+import { MAX_UPLOAD_LABEL } from "@/lib/files";
 import {
   type Script,
   type ScriptPdf,
@@ -71,7 +72,7 @@ function PdfPicker({
       ? "Uploads when you save."
       : existing
         ? `Current file: ${existing.fileName} (${formatBytes(existing.sizeBytes)}). Choosing a file replaces it when you save.`
-        : "PDF only, up to 25 MB.");
+        : `PDF only, up to ${MAX_UPLOAD_LABEL}.`);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

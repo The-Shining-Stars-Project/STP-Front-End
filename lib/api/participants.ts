@@ -38,7 +38,7 @@ export const participantsApi = {
 
   // ── Documents ───────────────────────────────────────────────────────────────
   // A star's paperwork. The record (type, expiry, complete) can exist before its scan;
-  // the file endpoints attach, fetch and detach the scan. PDF, PNG or JPG, up to 25 MB.
+  // the file endpoints attach, fetch and detach the scan. PDF, PNG or JPG, up to 10 MB.
   listDocuments:  (id: string)                                        => api.get<DocumentRecordDto[]>(`/api/participants/${id}/documents`),
   createDocument: (id: string, dto: CreateDocumentRecordDto)          => api.post<DocumentRecordDto>(`/api/participants/${id}/documents`, dto),
   updateDocument: (id: string, docId: string, dto: UpdateDocumentRecordDto) => api.put<DocumentRecordDto>(`/api/participants/${id}/documents/${docId}`, dto),

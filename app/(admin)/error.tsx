@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { AlertTriangle } from "lucide-react";
+import { recordFailure } from "@/lib/recentFailures";
 
 /**
  * Error boundary for the admin portal (#19). Catches unhandled render/data errors
@@ -18,6 +19,8 @@ export default function AdminError({
   useEffect(() => {
     // Surface the error in the console / error reporting.
     console.error(error);
+    // …and hand it to "Report a problem", which is still in the sidebar beside this page.
+    recordFailure(`Page crashed: ${error.name}: ${error.message}${error.digest ? ` (${error.digest})` : ""}`.slice(0, 300));
   }, [error]);
 
   return (
@@ -55,8 +58,8 @@ export default function AdminError({
           </span>
           <h2>This page hit an error</h2>
           <p className="ss-meta" style={{ maxWidth: 420 }}>
-            The page couldn&apos;t be displayed. Your data is safe — try again, and if it
-            keeps happening let an administrator know.
+            The page couldn&apos;t be displayed. Your data is safe. Try again, and if it keeps
+            happening, use Report a problem in the menu.
           </p>
           {error.digest && (
             <p className="ss-meta" style={{ opacity: 0.6, fontSize: 12 }}>

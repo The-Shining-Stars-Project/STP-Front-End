@@ -17,6 +17,7 @@ import { calendarApi } from "./calendar";
 import { scriptsApi } from "./scripts";
 import { taxonomyApi } from "./taxonomy";
 import { volunteersApi } from "./volunteers";
+import { bugReportsApi } from "./bugReports";
 import type { AuditQueryParams } from "../types/api";
 
 export const queryKeys = {
@@ -35,6 +36,8 @@ export const queryKeys = {
   subSkills: ["taxonomy", "sub-skills"] as const,
   volunteers: ["volunteers"] as const,
   audit: (params: AuditQueryParams) => ["audit", params] as const,
+  bugReports: ["bug-reports"] as const,
+  bugReportCount: ["bug-reports", "open-count"] as const,
 };
 
 export const usePrograms = () =>
@@ -109,3 +112,10 @@ export const useAuditEvents = (params: AuditQueryParams) =>
     placeholderData: keepPreviousData,
     staleTime: 0,
   });
+
+// Admin only: both 403 for everyone else, so callers pass `enabled` or sit behind proxy.ts.
+export const useBugReports = () =>
+  useQuery({ queryKey: queryKeys.bugReports, queryFn: () => bugReportsApi.getAll(), staleTime: 0 });
+
+export const useOpenBugReportCount = (enabled: boolean) =>
+  useQuery({ queryKey: queryKeys.bugReportCount, queryFn: () => bugReportsApi.openCount(), enabled, staleTime: 15_000 });

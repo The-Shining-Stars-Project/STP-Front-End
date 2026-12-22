@@ -1587,3 +1587,59 @@ export interface RecordExportDto {
   /** Short free-text description of what was in scope (filters applied, selection size). */
   scope?: string;
 }
+
+// ── Bug reports ───────────────────────────────────────────────────────────────
+
+/** One failed request the reporter's browser saw. Method, path and status; never a query string. */
+export interface BugReportErrorDto {
+  /** ISO instant, by the reporter's own clock. */
+  at: string;
+  what: string;
+}
+
+export interface CreateBugReportDto {
+  description: string;
+  subject?: string;
+  pagePath?: string;
+  screenSize?: string;
+  recentErrors?: BugReportErrorDto[];
+}
+
+export interface BugReportCreatedDto {
+  id: Guid;
+}
+
+/** Admin-only. */
+export interface BugReportDto {
+  id: Guid;
+  createdAt: string;
+  reporterName: string;
+  reporterEmail: string;
+  /** What that login could see when the report was sent, in words. */
+  reporterAccess: string;
+  description: string;
+  subject: string | null;
+  /** Always a path on this site, so it is safe to link to. */
+  pagePath: string | null;
+  userAgent: string | null;
+  screenSize: string | null;
+  recentErrors: BugReportErrorDto[];
+  hasScreenshot: boolean;
+  adminNote: string | null;
+  /** Null while the report is open. */
+  fixedAt: string | null;
+  fixedByName: string | null;
+}
+
+/** An absent field is left alone; an empty note clears it. */
+export interface UpdateBugReportDto {
+  adminNote?: string;
+  /** true closes the report; false reopens it. */
+  isFixed?: boolean;
+  /** Needed to close a report that has a screenshot: closing deletes it. 409 without it. */
+  deleteScreenshot?: boolean;
+}
+
+export interface BugReportCountDto {
+  open: number;
+}

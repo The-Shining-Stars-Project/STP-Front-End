@@ -22,7 +22,7 @@ export const staffApi = {
 
   // ── Onboarding paperwork ────────────────────────────────────────────────────
   // The file behind a checklist item (offer letter, I-9, TB result…). Admin-only, like the
-  // checklist itself. PDF, PNG or JPG, up to 25 MB; every call answers with the full detail.
+  // checklist itself. PDF, PNG or JPG, up to 10 MB; every call answers with the full detail.
   uploadOnboardingFile: (staffId: string, itemId: string, file: File) => {
     const form = new FormData();
     form.append("file", file, file.name);

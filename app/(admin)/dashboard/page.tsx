@@ -27,7 +27,7 @@ import StatCard from "../components/StatCard";
 import { Skeleton, SkeletonList } from "../components/Skeleton";
 import BarChart from "../components/BarChart";
 import AddParticipantModal from "../components/AddParticipantModal";
-import { useDashboard, queryKeys } from "@/lib/api/hooks";
+import { useDashboard, useOpenBugReportCount, queryKeys } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { nextPathwaysReportDue } from "@/lib/pathwaysReports";
 import { tasksApi } from "@/lib/api/tasks";
@@ -72,6 +72,9 @@ export default function DashboardPage() {
   const queryClient = useQueryClient();
   const router = useRouter();
   const { isAdmin, canManage } = useAuth();
+  const bugReportCount = useOpenBugReportCount(isAdmin);
+  // A switched-off query still hands back what it has cached, so check the role here too.
+  const openBugReports = isAdmin ? bugReportCount.data?.open ?? 0 : 0;
   const loading = dashboard.isPending;
   const [addOpen, setAddOpen] = useState(false);
   const [completingId, setCompletingId] = useState<string | null>(null);
@@ -208,8 +211,19 @@ export default function DashboardPage() {
         href: "/students",
       });
     }
+
+    // Added last but shown first, so it never uses up one of the slots counted above.
+    if (openBugReports > 0) {
+      items.unshift({
+        severity: "info",
+        txt: `${openBugReports} open bug report${openBugReports > 1 ? "s" : ""}`,
+        sub: "Problems people reported from inside the CRM",
+        act: "Review",
+        href: "/bug-reports",
+      });
+    }
     return items;
-  }, [docAlertParticipants, participants, staff]);
+  }, [docAlertParticipants, participants, staff, openBugReports]);
 
   // ── Upcoming events ────────────────────────────────────────────────────────────
   const upcoming = useMemo(() => {

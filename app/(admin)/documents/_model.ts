@@ -6,6 +6,7 @@ import type {
   ScriptType as ApiScriptType,
   ScriptStatus as ApiScriptStatus,
 } from "@/lib/types/api";
+import { sizeProblem } from "@/lib/files";
 
 export type ScriptType = "musical" | "play" | "scene" | "skit";
 export type ScriptStatus = "active" | "archived" | "draft";
@@ -230,8 +231,6 @@ export const PROG_FILTERS: ("all" | Prog)[] = ["all", "mjc", "pathways", "mantec
 // The backend is the authority (it checks the file header too); these mirror its cheap rules
 // so the two common mistakes — wrong file, huge file — get an answer before any bytes move.
 
-export const MAX_PDF_BYTES = 25 * 1024 * 1024;
-
 /** 1234567 → "1.2 MB". */
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -242,9 +241,7 @@ export function formatBytes(bytes: number): string {
 /** Why a chosen file cannot be attached, or null when it can. */
 export function pdfProblem(file: File): string | null {
   if (!/\.pdf$/i.test(file.name)) return "Only PDF files can be attached.";
-  if (file.size === 0) return "That file is empty.";
-  if (file.size > MAX_PDF_BYTES) return `That PDF is ${formatBytes(file.size)}; the limit is 25 MB.`;
-  return null;
+  return sizeProblem(file);
 }
 
 // ── Form state ────────────────────────────────────────────────────────────────

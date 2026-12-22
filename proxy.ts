@@ -32,6 +32,7 @@ const ADMIN_ONLY_PREFIXES = [
   "/reports",
   "/settings",
   "/audit",
+  "/bug-reports",
 ];
 
 // WHY MFA ENROLLMENT IS NOT GATED HERE, even though role gating is.
@@ -94,6 +95,7 @@ export const config = {
     "/documents/:path*",
     "/reports/:path*",
     "/audit/:path*",
+    "/bug-reports/:path*",
     "/settings/:path*",
     "/users/:path*",
     "/account/:path*",

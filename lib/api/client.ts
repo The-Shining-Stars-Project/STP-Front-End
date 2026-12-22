@@ -1,4 +1,5 @@
 import { notifyUnauthorized, notifyMfaEnrollmentRequired } from "../auth/token";
+import { recordFailure } from "../recentFailures";
 
 // All requests go through the same-origin /backend proxy (see next.config.ts rewrites),
 // so the httpOnly auth cookies are first-party and sent automatically (#15). The real
@@ -9,7 +10,7 @@ const BASE_URL = "/backend";
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 /**
- * Timeout for requests that carry a file in either direction. A 25 MB script PDF on a
+ * Timeout for requests that carry a file in either direction. A 10 MB script PDF on a
  * classroom connection can take well over the 15 seconds a JSON call gets.
  */
 const FILE_TIMEOUT_MS = 120_000;
@@ -87,11 +88,27 @@ function isAuthPath(path: string): boolean {
 }
 
 /**
+ * Every call goes through here, so this is the one place that can remember what failed for a
+ * problem report. Path only: a query string can hold a star's name.
+ */
+async function apiRequest(path: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await runRequest(path, init);
+  } catch (err) {
+    const outcome = !(err instanceof ApiError) ? "no response"
+      : err.status === 0 ? "timed out"
+      : String(err.status);
+    recordFailure(`${init?.method ?? "GET"} ${path.split("?")[0]}: ${outcome}`);
+    throw err;
+  }
+}
+
+/**
  * Runs one request through the shared pipeline — silent refresh, timeout, error shaping —
  * and hands back the successful Response untouched. The typed helpers below decide what to
  * do with the body: JSON for almost everything, bytes for a file download.
  */
-async function apiRequest(path: string, init?: RequestInit): Promise<Response> {
+async function runRequest(path: string, init?: RequestInit): Promise<Response> {
   // A multipart body must NOT be given a Content-Type here: the browser sets it, and it is
   // the only party that knows the boundary string it is about to write.
   const isMultipart = typeof FormData !== "undefined" && init?.body instanceof FormData;

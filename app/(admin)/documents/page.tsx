@@ -4,6 +4,7 @@ import { useState, useMemo, useEffect, useCallback } from "react";
 import { scriptsApi } from "@/lib/api/scripts";
 import { programsApi } from "@/lib/api/programs";
 import { ApiError } from "@/lib/api/client";
+import { MAX_UPLOAD_LABEL } from "@/lib/files";
 import {
   BookOpen,
   Search,
@@ -38,7 +39,7 @@ type PdfNotice = { scriptId: string; title: string; message: string };
 function describeError(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.detail) return err.detail;
-    if (err.status === 413) return "That file is larger than the 25 MB limit.";
+    if (err.status === 413) return `That file is larger than the ${MAX_UPLOAD_LABEL} limit.`;
     if (err.status === 403) return "You do not have permission to change script files.";
     if (err.status === 404) return "That PDF is no longer available.";
     return `The request failed (${err.status || "network"}).`;

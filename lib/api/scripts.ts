@@ -15,7 +15,7 @@ export const scriptsApi = {
   // One PDF per script, stored in Azure Blob Storage behind the API. Uploading again
   // replaces it; every call answers with the updated ScriptDto.
 
-  /** Attaches or replaces the script's PDF. 400 if it is not a PDF or is over 25 MB; 503 until storage is configured. */
+  /** Attaches or replaces the script's PDF. 400 if it is not a PDF or is over 10 MB; 503 until storage is configured. */
   uploadPdf: (id: string, file: File) => {
     const form = new FormData();
     form.append("file", file, file.name);

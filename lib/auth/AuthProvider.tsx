@@ -1,11 +1,13 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { authApi } from "@/lib/api/auth";
 import { api, ApiError, MFA_ENROLLMENT_REQUIRED } from "@/lib/api/client";
 import { onUnauthorized, onMfaEnrollmentRequired, purgeLegacyToken } from "./token";
 import type { UserDto, LoginDto } from "@/lib/types/api";
 import { isManagementRole } from "@/lib/staffRoles";
+import { clearRecentFailures } from "@/lib/recentFailures";
 
 /** What the password step produced. `mfaRequired` means a code is still owed. */
 export type LoginOutcome = { mfaRequired: boolean };
@@ -81,6 +83,7 @@ async function readSession(): Promise<{ user: UserDto | null; enrollmentRequired
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<UserDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [mfaEnrollmentRequired, setMfaEnrollmentRequired] = useState(false);
@@ -108,9 +111,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => onMfaEnrollmentRequired(() => setMfaEnrollmentRequired(true)), []);
 
   const adoptSession = useCallback(async (u: UserDto) => {
+    // An expired session returns to the login page without a reload, so on a shared iPad the
+    // last person's lists would still be cached for the next person to see, and their failed
+    // requests would go out with the next person's problem report.
+    queryClient.clear();
+    clearRecentFailures();
     setUser(u);
     setMfaEnrollmentRequired(u.mfaEnabled ? false : await isMfaGateOn());
-  }, []);
+  }, [queryClient]);
 
   const login = useCallback(async (dto: LoginDto): Promise<LoginOutcome> => {
     const result = await authApi.login(dto);
@@ -143,6 +151,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       credentials: "include",
       keepalive: true,
     }).catch(() => {});
+    clearRecentFailures();
     setUser(null);
     setMfaEnrollmentRequired(false);
   }, []);

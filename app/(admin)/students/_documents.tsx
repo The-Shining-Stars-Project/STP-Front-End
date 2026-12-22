@@ -53,7 +53,7 @@ const inputStyle: React.CSSProperties = {
 /**
  * A star's paperwork. Each row is a document record — type, expiry, complete — that may or
  * may not have its scan attached yet, so the intake checklist can be tracked before the
- * scanner is. Files are PDF/PNG/JPG up to 25 MB and stream through the API (private storage).
+ * scanner is. Files are PDF/PNG/JPG up to 10 MB and stream through the API (private storage).
  */
 export default function DocumentsWidget({
   participantId,

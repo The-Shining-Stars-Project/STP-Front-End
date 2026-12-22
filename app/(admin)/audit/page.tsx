@@ -43,6 +43,7 @@ const ACTION_OPTIONS: { value: string; label: string }[] = [
   { value: "reports",             label: "Reports" },
   { value: "export",              label: "CSV exports" },
   { value: "audit",               label: "Audit log views" },
+  { value: "bugreport",           label: "Bug reports" },
 ];
 
 /** `entityType` is an EXACT match, so these are the stored values verbatim. */
@@ -56,6 +57,7 @@ const ENTITY_OPTIONS = [
   "Reports",
   "Export",
   "AuditEvent",
+  "BugReport",
 ];
 
 const PAGE_SIZES = [25, 50, 100, 200]; // 200 is the server's clamp — asking for more is silently reduced.
