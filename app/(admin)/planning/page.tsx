@@ -11,7 +11,7 @@ import { useMyPrograms, useStaff, useObjectiveAreas } from "@/lib/api/hooks";
 import { isTeachingRole } from "@/lib/staffRoles";
 import { programTint } from "@/lib/programColor";
 import ProgramPills from "../components/ProgramPills";
-import TierFilter from "../components/TierFilter";
+import TierFilter, { tierKey, type TierFilterValue } from "../components/TierFilter";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import StarStatusFilter, { DEFAULT_STAR_STATUS_FILTER, starStatusMatches, type StarStatusFilterValue } from "../components/StarStatusFilter";
 import type {
@@ -97,6 +97,9 @@ function useSaveQueue() {
   return { enqueue, pending };
 }
 
+/** One plan per star per month, whichever program's row it is shown on. */
+const planKey = (p: PerStarPlanDto) => `${p.participantId}|${p.monthKey}`;
+
 export default function PlanningPage() {
   const [month, setMonth] = useState(() => localMonthKey());
   const [programId, setProgramId] = useState<string | null>(null);
@@ -109,10 +112,18 @@ export default function PlanningPage() {
   // Per-star planning works against the part-time framework's areas.
   const areas = useMemo(() => allAreas.filter((a) => a.track === "PartTime"), [allAreas]);
   const [statusFilter, setStatusFilter] = useState<StarStatusFilterValue>(DEFAULT_STAR_STATUS_FILTER);
-  const [tierFilter, setTierFilter] = useState<ProgressLevel | null>(null);
+  const [tierFilter, setTierFilter] = useState<TierFilterValue | null>(null);
   const [staffFilter, setStaffFilter] = useState<string>(""); // "" = everyone
   const { user, canManage } = useAuth();
   const { enqueue, pending } = useSaveQueue();
+  // What the API last said about each star's plan. A failed save goes back to this, not to what was
+  // on screen: with two quick changes that both fail, the screen held the first one, never saved.
+  const confirmed = useRef(new Map<string, PerStarPlanDto>());
+  // Stars whose tier was changed while a tier chip was on. Their card stays until the filter, month or
+  // program changes; otherwise it vanished on the first change, before the goal could be filled in,
+  // and one arrow key press on a closed dropdown (Windows) was enough to save the wrong tier.
+  const tierScope = `${month}|${programId ?? ""}|${tierFilter ?? ""}`;
+  const [justEdited, setJustEdited] = useState<{ scope: string; ids: string[] }>({ scope: "", ids: [] });
   // A failed save, per star, stamped with the month it was for.
   const [saveErrors, setSaveErrors] = useState<Record<string, { month: string; text: string }>>({});
 
@@ -128,7 +139,7 @@ export default function PlanningPage() {
   useEffect(() => {
     let active = true;
     planningApi.getPerStar(month, programId ?? undefined)
-      .then((d) => { if (active) { setPlans(d); setLoadedKey(scopeKey); setLoadFailure(null); } })
+      .then((d) => { if (active) { for (const p of d) confirmed.current.set(planKey(p), p); setPlans(d); setLoadedKey(scopeKey); setLoadFailure(null); } })
       .catch((err) => { if (active) setLoadFailure({ key: scopeKey, error: err }); });
     return () => { active = false; };
   }, [month, programId, scopeKey, reload]);
@@ -168,6 +179,9 @@ export default function PlanningPage() {
 
   function save(plan: PerStarPlanDto, patch: Partial<PerStarPlanDto>) {
     const merged = { ...plan, ...patch };
+    if (tierFilter !== null && "primaryTier" in patch) {
+      setJustEdited((prev) => ({ scope: tierScope, ids: [...(prev.scope === tierScope ? prev.ids : []), plan.participantId] }));
+    }
     setPlans((prev) => prev.map((p) => (isStarRow(p, plan) ? { ...p, ...patch } : p)));
     setSaveErrors((prev) => {
       if (!(plan.participantId in prev)) return prev;
@@ -188,6 +202,7 @@ export default function PlanningPage() {
           howIllSupport: merged.howIllSupport,
           notes: merged.notes,
         });
+        confirmed.current.set(planKey(plan), saved);
         if (isLatest()) setPlans((prev) => prev.map((p) => (isStarRow(p, saved) ? applySaved(p, saved) : p)));
       } catch (err) {
         // Roll back what this edit changed (unless a later edit has changed it again) and say
@@ -195,7 +210,8 @@ export default function PlanningPage() {
         setPlans((prev) => prev.map((p) => {
           if (!isStarRow(p, plan)) return p;
           const reverted: Record<string, unknown> = { ...p };
-          for (const k of Object.keys(patch) as (keyof PerStarPlanDto)[]) if (p[k] === merged[k]) reverted[k] = plan[k];
+          const last = confirmed.current.get(planKey(plan)) ?? plan;
+          for (const k of Object.keys(patch) as (keyof PerStarPlanDto)[]) if (p[k] === merged[k]) reverted[k] = last[k];
           return reverted as unknown as PerStarPlanDto;
         }));
         setSaveErrors((prev) => ({
@@ -211,8 +227,8 @@ export default function PlanningPage() {
   const inStatus = useMemo(() => plans.filter((x) => starStatusMatches(x.status, statusFilter)), [plans, statusFilter]);
   const uniqueStars = useMemo(() => [...new Map(inStatus.map((p) => [p.participantId, p])).values()], [inStatus]);
   const tierCounts = useMemo(() => {
-    const m = new Map<ProgressLevel, number>();
-    for (const p of uniqueStars) m.set(p.primaryTier, (m.get(p.primaryTier) ?? 0) + 1);
+    const m = new Map<TierFilterValue, number>();
+    for (const p of uniqueStars) m.set(tierKey(p.primaryTier), (m.get(tierKey(p.primaryTier)) ?? 0) + 1);
     return m;
   }, [uniqueStars]);
   // Staff chips: current teaching staff assigned to at least one star in view, the signed-in
@@ -238,15 +254,16 @@ export default function PlanningPage() {
 
   const byProgram = useMemo(() => {
     const map = new Map<string, { id: string; name: string; rows: PerStarPlanDto[] }>();
+    const kept = justEdited.scope === tierScope ? justEdited.ids : [];
     for (const p of inStatus
-      .filter((x) => tierFilter === null || x.primaryTier === tierFilter)
+      .filter((x) => tierFilter === null || tierKey(x.primaryTier) === tierFilter || kept.includes(x.participantId))
       .filter((x) => staffFilter === "" || (staffFilter === "__none__" ? !x.assignedStaffId : x.assignedStaffId === staffFilter))) {
       if (!map.has(p.programId)) map.set(p.programId, { id: p.programId, name: p.programName || "No program", rows: [] });
       map.get(p.programId)!.rows.push(p);
     }
     for (const g of map.values()) g.rows.sort((a, b) => a.participantName.localeCompare(b.participantName));
     return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }, [inStatus, tierFilter, staffFilter]);
+  }, [inStatus, tierFilter, staffFilter, justEdited, tierScope]);
 
   const visibleCount = byProgram.reduce((n, g) => n + g.rows.length, 0);
 
@@ -337,7 +354,8 @@ export default function PlanningPage() {
                         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-2)" }}>
                           <div>
                             <Label>Primary tier</Label>
-                            <select value={plan.primaryTier} onChange={(e) => save(plan, { primaryTier: e.target.value as ProgressLevel })} style={fieldStyle} aria-label={`Primary tier for ${plan.participantName}`}>
+                            <select value={plan.primaryTier ?? ""} onChange={(e) => save(plan, { primaryTier: (e.target.value || null) as ProgressLevel | null })} style={fieldStyle} aria-label={`Primary tier for ${plan.participantName}`}>
+                              <option value="">Not set</option>
                               {LEVELS.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
                             </select>
                           </div>

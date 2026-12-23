@@ -19,18 +19,33 @@ const LEVEL = {
   Novice:       { color: "#74c49a", label: "Novice" },
   Intermediate: { color: "#369a66", label: "Intermediate" },
   Expert:       { color: "#14683f", label: "Expert" },
+  Vocational:   { color: "#083323", label: "Vocational" },
 } as const;
+
+type RollUpLevel = keyof typeof LEVEL;
+
+// Vocational is a Pathways level, so Part-time tables have no column for it.
+const LEVELS_BY_TRACK: Record<ProgramTrack, { level: RollUpLevel; short: string }[]> = {
+  PartTime: [{ level: "Novice", short: "Nov" }, { level: "Intermediate", short: "Int" }, { level: "Expert", short: "Exp" }],
+  Pathways: [{ level: "Novice", short: "Nov" }, { level: "Intermediate", short: "Int" }, { level: "Expert", short: "Exp" }, { level: "Vocational", short: "Voc" }],
+};
+const levelsFor = (t: ProgramTrack) => LEVELS_BY_TRACK[t] ?? LEVELS_BY_TRACK.PartTime;
+
+function countAt(row: CohortRollUpRowDto, level: RollUpLevel): number {
+  switch (level) {
+    case "Novice": return row.noviceCount;
+    case "Intermediate": return row.intermediateCount;
+    case "Expert": return row.expertCount;
+    case "Vocational": return row.vocationalCount;
+  }
+}
 
 function DistributionBar({ row }: { row: CohortRollUpRowDto }) {
   const total = row.scoredCount;
   if (total === 0) {
     return <div style={{ height: 10, borderRadius: 5, background: "var(--bg-tertiary)" }} title="No levels yet" />;
   }
-  const segs: { key: keyof typeof LEVEL; n: number }[] = [
-    { key: "Novice", n: row.noviceCount },
-    { key: "Intermediate", n: row.intermediateCount },
-    { key: "Expert", n: row.expertCount },
-  ].filter((s) => s.n > 0) as { key: keyof typeof LEVEL; n: number }[];
+  const segs = levelsFor(row.track).map(({ level }) => ({ key: level, n: countAt(row, level) })).filter((s) => s.n > 0);
 
   return (
     <div style={{ display: "flex", height: 10, borderRadius: 5, overflow: "hidden", gap: 2, background: "var(--surface)" }}>
@@ -155,6 +170,7 @@ export default function CohortRollUpPage() {
     return [...byTrack.values()].map((t) => ({ ...t, areas: [...t.areas.values()] }));
   }, [data]);
   const showTrackHeadings = programId === null;
+  const legendLevels = levelsFor(tracks.some((t) => t.track === "Pathways") ? "Pathways" : "PartTime");
 
   // Every (star, skill) level this month, whether derived from scores or confirmed by a teacher.
   const totalLevels = data?.rows.reduce((n, r) => n + r.scoredCount, 0) ?? 0;
@@ -192,7 +208,7 @@ export default function CohortRollUpPage() {
 
         {/* legend */}
         <div style={{ display: "flex", gap: 14, margin: "var(--space-3) 0", flexWrap: "wrap" }}>
-          {(["Novice", "Intermediate", "Expert"] as const).map((k) => (
+          {legendLevels.map(({ level: k }) => (
             <span key={k} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "var(--fs-meta)", color: "var(--fg-secondary)" }}>
               <span style={{ width: 12, height: 12, borderRadius: 3, background: LEVEL[k].color }} />{LEVEL[k].label}
             </span>
@@ -231,8 +247,8 @@ export default function CohortRollUpPage() {
                       <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 640 }}>
                         <thead>
                           <tr style={{ borderBottom: "0.5px solid var(--border)" }}>
-                            {["Skill", "Distribution", "Nov", "Int", "Exp", "Scored", "Most common"].map((h, i) => (
-                              <th key={h} style={{ textAlign: i > 1 && i < 6 ? "center" : "left", padding: "8px 12px", fontSize: "var(--fs-label)", textTransform: "uppercase", letterSpacing: "var(--ls-label)", color: "var(--fg-tertiary)", fontWeight: "var(--w-regular)", whiteSpace: "nowrap" }}>{h}</th>
+                            {["Skill", "Distribution", ...levelsFor(t.track).map((l) => l.short), "Scored", "Most common"].map((h, i, all) => (
+                              <th key={h} style={{ textAlign: i > 1 && i < all.length - 1 ? "center" : "left", padding: "8px 12px", fontSize: "var(--fs-label)", textTransform: "uppercase", letterSpacing: "var(--ls-label)", color: "var(--fg-tertiary)", fontWeight: "var(--w-regular)", whiteSpace: "nowrap" }}>{h}</th>
                             ))}
                           </tr>
                         </thead>
@@ -242,10 +258,10 @@ export default function CohortRollUpPage() {
                             <tr style={{ borderBottom: "0.5px solid var(--border)" }}>
                               <td style={{ padding: "8px 12px", fontSize: "var(--fs-body)", whiteSpace: "nowrap" }}>{r.subSkillName}</td>
                               <td style={{ padding: "8px 12px", minWidth: 160 }}><DistributionBar row={r} /></td>
-                              {(["Novice", "Intermediate", "Expert"] as const).map((lvl) => (
+                              {levelsFor(t.track).map(({ level: lvl }) => (
                                 <CountCell
                                   key={lvl}
-                                  n={lvl === "Novice" ? r.noviceCount : lvl === "Intermediate" ? r.intermediateCount : r.expertCount}
+                                  n={countAt(r, lvl)}
                                   level={lvl}
                                   subSkillId={r.subSkillId}
                                   isOpen={openCell?.subSkillId === r.subSkillId && openCell?.level === lvl}
@@ -257,7 +273,7 @@ export default function CohortRollUpPage() {
                             </tr>
                             {openCell?.subSkillId === r.subSkillId && (
                               <tr style={{ borderBottom: "0.5px solid var(--border)", background: "var(--bg-tertiary)" }}>
-                                <td colSpan={7} style={{ padding: "10px 12px" }}>
+                                <td colSpan={4 + levelsFor(t.track).length} style={{ padding: "10px 12px" }}>
                                   <div style={{ fontSize: "var(--fs-label)", textTransform: "uppercase", letterSpacing: "var(--ls-label)", color: "var(--fg-tertiary)", marginBottom: 6 }}>
                                     {r.subSkillName} · {openCell.level}
                                   </div>

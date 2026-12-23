@@ -9,7 +9,7 @@ import { useMyPrograms, useParticipants, useObjectiveAreas, useStaff } from "@/l
 import { progressApi } from "@/lib/api/progress";
 import { describeApiError } from "@/lib/api/client";
 import { planningApi } from "@/lib/api/planning";
-import TierFilter from "../components/TierFilter";
+import TierFilter, { tierKey, type TierFilterValue } from "../components/TierFilter";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { isTeachingRole } from "@/lib/staffRoles";
 import { programTint } from "@/lib/programColor";
@@ -25,7 +25,6 @@ import type {
   DataScore,
   StaffSummaryDto,
   PerStarPlanDto,
-  ProgressLevel,
 } from "@/lib/types/api";
 
 const DAY_ORDER = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
@@ -113,7 +112,7 @@ export default function WeeklyDataPage() {
   });
   useEffect(() => { try { window.localStorage.setItem("tracker.week", String(week)); } catch { /* ignore */ } }, [week]);
   const [statusFilter, setStatusFilter] = useState<StarStatusFilterValue>(DEFAULT_STAR_STATUS_FILTER);
-  const [tierFilter, setTierFilter] = useState<ProgressLevel | null>(null);
+  const [tierFilter, setTierFilter] = useState<TierFilterValue | null>(null);
 
   const term = termOfMonth(month);
   const termLabel = `Q${term.quarter} ${term.year}`;
@@ -169,7 +168,7 @@ export default function WeeklyDataPage() {
       stars: allParticipants
         .filter((p) => (p.programId === program.id || p.secondaryProgramId === program.id))
         .filter((p) => starStatusMatches(p.status, statusFilter))
-        .filter((p) => tierFilter === null || tierByStar.get(p.id) === tierFilter)
+        .filter((p) => tierFilter === null || tierKey(tierByStar.get(p.id)) === tierFilter)
         .sort((a, b) => a.displayName.localeCompare(b.displayName)),
     })),
     [programsInView, allParticipants, statusFilter, tierFilter, tierByStar]
@@ -445,6 +444,7 @@ export default function WeeklyDataPage() {
           <div style={emptyNote}>
             {staffFilter
               ? `The ${ownedTotal} star${ownedTotal === 1 ? "" : "s"} assigned to ${staffName} ${ownedTotal === 1 ? "doesn't" : "don't"} match these filters${programFilter ? " in this program" : ""}. Choose “All stars” or change the filters.`
+              : tierFilter === "NotSet" ? "Every star here has a tier for this month."
               : tierFilter ? "No stars at this tier — tiers are set on Per-Star Planning." : "No stars in this program yet."}
           </div>
         ) : (

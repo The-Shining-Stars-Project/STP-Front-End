@@ -4,12 +4,13 @@ import { useEffect, useState } from "react";
 import { describeApiError } from "@/lib/api/client";
 import { Sparkles, Pencil, Check, Loader2 } from "lucide-react";
 import { participantsApi } from "@/lib/api/participants";
+import { useAuth } from "@/lib/auth/AuthProvider";
 import type { ParticipantArtsProfileDto, UpsertArtsProfileDto } from "@/lib/types/api";
 
 const FIELDS: { key: keyof UpsertArtsProfileDto; label: string; placeholder: string }[] = [
-  { key: "ippSummary", label: "Student IPP summary", placeholder: "Summary of the student's IPP…" },
-  { key: "currentLevel", label: "Student current level", placeholder: "Narrative of present functioning — prompting needs, processing, communication…" },
-  { key: "tsspArtsGoal", label: "Student TSSP arts goal", placeholder: "The measurable arts participation goal…" },
+  { key: "ippSummary", label: "IPP summary", placeholder: "Summary of the star's IPP…" },
+  { key: "currentLevel", label: "Current level", placeholder: "Narrative of present functioning — prompting needs, processing, communication…" },
+  { key: "tsspArtsGoal", label: "TSSP arts goal", placeholder: "The measurable arts participation goal…" },
 ];
 
 const textareaStyle: React.CSSProperties = {
@@ -30,6 +31,8 @@ function formFrom(p: ParticipantArtsProfileDto | null): Form {
 }
 
 export default function ArtsProfileWidget({ participantId }: { participantId: string }) {
+  // Everyone on the star's team can read this; the API lets only admins save it.
+  const { isAdmin } = useAuth();
   const [profile, setProfile] = useState<ParticipantArtsProfileDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -45,6 +48,9 @@ export default function ArtsProfileWidget({ participantId }: { participantId: st
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [participantId]);
+
+  // A profile saved with every box blank counts as none, or it shows as an empty card.
+  const isBlank = !FIELDS.some((f) => profile?.[f.key]);
 
   function startEdit() { setForm(formFrom(profile)); setError(null); setEditing(true); }
   function cancelEdit() { setForm(formFrom(profile)); setError(null); setEditing(false); }
@@ -74,8 +80,7 @@ export default function ArtsProfileWidget({ participantId }: { participantId: st
       <div className="widget-head" style={{ display: "flex", alignItems: "center" }}>
         <Sparkles className="ico" style={{ color: "var(--primary)" }} />
         <h3>Arts profile</h3>
-        <span style={{ fontSize: "var(--fs-meta)", color: "var(--fg-tertiary)", marginLeft: 8 }}>Student Frame</span>
-        {!loading && !editing && (
+        {isAdmin && !loading && !editing && (
           <button type="button" onClick={startEdit} className="ss-btn" style={{ marginLeft: "auto" }}>
             <Pencil className="ss-btn-icon" />Edit
           </button>
@@ -97,9 +102,11 @@ export default function ArtsProfileWidget({ participantId }: { participantId: st
         ) : (
           <>
             {error && <div style={{ fontSize: "var(--fs-meta)", color: "var(--danger-text)" }}>{error}</div>}
-            {!editing && !profile?.hasProfile && (
+            {!editing && isBlank && (
               <div style={{ fontSize: 13, color: "var(--fg-tertiary)" }}>
-                No arts profile yet — <button type="button" onClick={startEdit} style={{ background: "none", border: "none", color: "var(--primary)", cursor: "pointer", fontSize: 13, padding: 0 }}>add the Student Frame</button>.
+                {isAdmin
+                  ? <>No arts profile yet — <button type="button" onClick={startEdit} style={{ background: "none", border: "none", color: "var(--primary)", cursor: "pointer", fontSize: 13, padding: 0 }}>add one</button>.</>
+                  : "No arts profile yet. An admin can add one."}
               </div>
             )}
             {FIELDS.map((f) => {

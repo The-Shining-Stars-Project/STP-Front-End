@@ -113,6 +113,7 @@ route protection lives in `proxy.ts`, not `middleware.ts`.
   A quarter with no row yet shows last quarter's teacher ("Ann (from Q4 2026)"). The first save of any
   field keeps that teacher, and picking "Unassigned" must send `unassign: true` or the API keeps them
   too (`save()` in `roster/page.tsx`).
+- A missing `primaryTier` shows as "Not set" (`tierKey` in `TierFilter`), never Novice.
 - The Roster picker and the teacher chips (Per-Star Planning, Weekly Data) list teaching staff only
   (`isTeachingRole`: Teacher, Teacher Assistant), so admins and coordinators don't "populate in
   data". The picker puts the row's program first and warns when someone outside it is picked.

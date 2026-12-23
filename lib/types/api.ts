@@ -485,6 +485,8 @@ export interface CohortRollUpRowDto {
   noviceCount: number;
   intermediateCount: number;
   expertCount: number;
+  /** Pathways only. Counted in scoredCount. */
+  vocationalCount: number;
   notApplicableCount: number;
   scoredCount: number;
   mostCommonLevel: string;
@@ -575,7 +577,8 @@ export interface PerStarPlanDto {
   assignedStaffSourceTerm: string | null;
   /** True when this row is shown under the star's SECOND program (programId/programName are that program). */
   isSecondaryEnrollment: boolean;
-  primaryTier: ProgressLevel;
+  /** Null until someone picks one: show "Not set", never a level. */
+  primaryTier: ProgressLevel | null;
   priorityObjectiveAreaId: Guid | null;
   priorityObjectiveAreaName: string | null;
   prioritySubSkillId: Guid | null;
@@ -594,7 +597,8 @@ export interface UpsertPerStarPlanDto {
    * for this program and shows its Roster assignment. Omitted = primary if visible, else secondary.
    */
   programId?: Guid;
-  primaryTier: ProgressLevel;
+  /** Send what the row has, null included. Null also clears a tier. */
+  primaryTier: ProgressLevel | null;
   priorityObjectiveAreaId?: Guid | null;
   prioritySubSkillId?: Guid | null;
   monthlyGoal?: string | null;
