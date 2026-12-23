@@ -9,11 +9,22 @@ on:
       - main
   workflow_dispatch:
 
+# One deploy at a time: a second push waits for the first, because overlapping deploys fail with a
+# 409. Only one can wait, so a third push replaces the second (and includes its changes).
+concurrency:
+  group: deploy-website
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
       contents: read #This is required for actions/checkout
+    env:
+      # The /backend/* proxy rewrite is resolved at BUILD time and baked into the
+      # build output - the Azure app setting cannot change it at runtime. It must
+      # be present here, where `next build` runs.
+      NEXT_PUBLIC_API_URL: https://ssp-api-hch7ewesbmecehde.westus3-01.azurewebsites.net
 
     steps:
       - uses: actions/checkout@v4
@@ -28,29 +39,27 @@ jobs:
           npm install
           npm run build --if-present
           npm run test --if-present
-        env:
-          # The /backend/* proxy rewrite is resolved at BUILD time and baked into the
-          # build output - the Azure app setting cannot change it at runtime. It must
-          # be present here, where `next build` runs.
-          NEXT_PUBLIC_API_URL: https://ssp-api-hch7ewesbmecehde.westus3-01.azurewebsites.net
+
+      # The server only unpacks this. It no longer installs packages or builds the site.
+      - name: Package the site for Azure
+        run: .github/scripts/package-for-azure.sh azure-package
 
       - name: Upload artifact for deployment job
         uses: actions/upload-artifact@v4
         with:
           name: node-app
-          # Ship source + the .next build but NOT node_modules: the zip round-trip
-          # through artifact storage destroys the .bin symlinks ("next: not found"),
-          # and Oryx on the App Service runs a clean npm install server-side anyway.
-          path: |
-            .
-            !node_modules
+          path: azure-package
           # Next.js builds into .next/, which upload-artifact v4 EXCLUDES by default
           # as a hidden directory - without this the deployed app has no build and 503s.
           include-hidden-files: true
+          # About 110 MB each. Long enough to re-run a failed deploy.
+          retention-days: 3
 
   deploy:
     runs-on: ubuntu-latest
     needs: build
+    # A hung deploy would otherwise hold the queue for 6 hours. The slowest good one took 31 minutes.
+    timeout-minutes: 60
     permissions:
       id-token: write #This is required for requesting the JWT
       contents: read #This is required for actions/checkout
@@ -60,7 +69,42 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: node-app
-      
+
+      - name: Set up Node.js version
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+
+      # This machine has never seen the source code, so the site only starts here if everything it
+      # needs is in the package. A failure stops the deploy and the live site isn't touched.
+      - name: Start the site from the package
+        run: |
+          cp -R . "$RUNNER_TEMP/site"
+          cd "$RUNNER_TEMP/site"
+
+          # The command Azure will run. It deletes the file only if the unpack worked, so the file
+          # still being there means it fell back to npm install.
+          bash -ec "$(sed -n 's/^CUSTOM_BUILD_COMMAND=//p' build.env)"
+          [ ! -e prod_modules.tgz ] || { echo "The packages didn't unpack."; exit 1; }
+
+          # The startup command set on the Azure app.
+          node node_modules/next/dist/bin/next start -p 4010 > site.log 2>&1 &
+          site=$!
+          trap 'cat site.log; kill $site' EXIT
+          curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-connrefused http://localhost:4010/
+
+          check() {
+            got=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:4010$1")
+            echo "$1 answered $got, expected $2"
+            [ "$got" = "$2" ]
+          }
+          check / 200
+          css=$(curl -s http://localhost:4010/ | grep -oE '/_next/static/[^"]+\.css' | head -n 1)
+          [ -n "$css" ] || { echo "The home page has no stylesheet."; exit 1; }
+          check "$css" 200
+          # Signed out, so proxy.ts should send this one to the sign-in page.
+          check /dashboard 307
+
       - name: Login to Azure
         uses: azure/login@v2
         with:
@@ -75,4 +119,19 @@ jobs:
           app-name: 'Shining-Stars-CRM-App'
           slot-name: 'Production'
           package: .
-          
+
+      # The step above goes green once the files are in place, even if the site doesn't come back up.
+      - name: Check that this version is live
+        env:
+          SITE: ${{ steps.deploy-to-webapp.outputs.webapp-url }}
+        run: |
+          # Next.js puts the build's ID in every page.
+          while [ $SECONDS -lt 600 ]; do
+            if curl -sL -m 30 "$SITE/" | grep -qF -e "$(cat .next/BUILD_ID)"; then
+              echo "This version is live."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "The deploy finished, but after 10 minutes $SITE still isn't running this version."
+          exit 1

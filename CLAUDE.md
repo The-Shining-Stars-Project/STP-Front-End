@@ -17,8 +17,19 @@ route protection lives in `proxy.ts`, not `middleware.ts`.
 
 - Pushing to `main` **auto-deploys to production** (`.github/workflows/main_shining-stars-crm-app.yml`).
   Commit or push only when asked.
-- Space pushes about 20 minutes apart. An Azure OneDeploy that starts while the previous one
-  is still applying fails with 409.
+- Leave about 20 minutes between an API push and a website push: both run on one small server. A
+  second website push waits for the first (`concurrency` in the workflow); a third replaces the one
+  waiting.
+- GitHub builds the site and packs what it runs on (`.github/scripts/package-for-azure.sh`), and the
+  server only unpacks it. Don't move `npm install` or `next build` back to the server: that install
+  was killed on Dec 22 2026 and the site was down for about 40 minutes.
+- If a deploy fails, re-run it (`gh run rerun <id> --failed`, within 3 days), but only if it is the
+  NEWEST run: re-running an older one puts that older version live, and both show green. After a
+  cancelled or timed-out run Azure may still be working, so wait about 20 minutes first.
+- The old version doesn't come back by itself. To undo a feature, revert its commit and push, keeping
+  the packaging script and workflow. Go back to a run from before them only if they are the problem.
+- A new file the site reads at RUN time (not build time) must be added to that script, or the site
+  works locally and breaks when deployed.
 - Don't add `clean: true` or `type: zip` to the deploy step. It wiped `node_modules` and took
   the site down.
 - `NEXT_PUBLIC_API_URL` is baked in at **build time** (the GitHub Actions build step env). The
