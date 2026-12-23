@@ -2,7 +2,7 @@
 
 import { Repeat } from "lucide-react";
 import { parseLocalDate } from "@/lib/format";
-import { WEEKDAYS, repeatProblem, repeatSummary, type RepeatForm } from "@/lib/repeat";
+import { WEEKDAYS, fitMonthlyOn, monthlyChoices, monthlyPhrase, repeatProblem, repeatSummary, type RepeatForm } from "@/lib/repeat";
 import type { RepeatFrequency } from "@/lib/types/api";
 
 const OPTIONS: { value: RepeatFrequency; label: string }[] = [
@@ -89,6 +89,21 @@ export default function RepeatPicker({
                       <button key={d.n} type="button" className={`ss-chip${on ? " is-active" : ""}`} aria-pressed={on} aria-label={d.name} title={d.name}
                         style={{ cursor: "pointer", minHeight: 34, minWidth: 34, justifyContent: "center" }} onClick={() => toggleDay(d.n)}>
                         {d.short}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* The choices are read off the date: Jan 17 offers "the 17th" and "the 3rd Sunday". */}
+              {value.frequency === "Monthly" && startIso && (
+                <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }} role="group" aria-label="On which day of the month">
+                  {monthlyChoices(startIso).map((on) => {
+                    const picked = fitMonthlyOn(value.monthlyOn, startIso) === on;
+                    return (
+                      <button key={on} type="button" className={`ss-chip${picked ? " is-active" : ""}`} aria-pressed={picked}
+                        style={{ cursor: "pointer", minHeight: 34 }} onClick={() => onChange({ ...value, monthlyOn: on })}>
+                        On {monthlyPhrase(on, startIso)}
                       </button>
                     );
                   })}

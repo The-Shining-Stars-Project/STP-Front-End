@@ -1,11 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { parseLocalDate, localDateKey } from "@/lib/format";
 import { programTint } from "@/lib/programColor";
-import { raisesRenewalAlerts } from "@/lib/starStatus";
 import {
   Plus,
   TrendingUp,
@@ -19,6 +18,7 @@ import {
   BarChart3,
   Check,
 } from "lucide-react";
+import { buildAlerts } from "./_alerts";
 import AlertList from "../components/AlertList";
 import PipelineList from "../components/PipelineList";
 import TasksList from "../components/TasksList";
@@ -30,11 +30,12 @@ import BarChart from "../components/BarChart";
 import AddParticipantModal from "../components/AddParticipantModal";
 import { useDashboard, useOpenBugReportCount, queryKeys } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth/AuthProvider";
-import { nextPathwaysReportDue } from "@/lib/pathwaysReports";
+import { alertsApi } from "@/lib/api/alerts";
 import { tasksApi } from "@/lib/api/tasks";
 import { describeApiError } from "@/lib/api/client";
 import LoadError from "@/app/components/LoadError";
 import type {
+  DashboardDto,
   ParticipantSummaryDto,
   AttendanceRosterEntryDto,
   ProjectDto,
@@ -60,6 +61,10 @@ const STATUS_BADGE: Record<ParticipantStatus, { type: string; text: string }> = 
 };
 const STATUS_ORDER: Record<ParticipantStatus, number> = { Attention: 0, AuthPending: 1, Prospective: 2, Inquiry: 3, Active: 4, Former: 5, NotInterested: 6 };
 
+/** Rows each box shows before "Show all" / "View all". */
+const ALERT_ROWS = 6;
+const TASK_ROWS = 5;
+
 function EmptyRow({ text }: { text: string }) {
   return <div style={{ padding: "18px 0", textAlign: "center", fontSize: 13, color: "var(--fg-tertiary)" }}>{text}</div>;
 }
@@ -72,7 +77,7 @@ export default function DashboardPage() {
   const dashboard = useDashboard();
   const queryClient = useQueryClient();
   const router = useRouter();
-  const { isAdmin, canManage } = useAuth();
+  const { user, isAdmin, canManage } = useAuth();
   const bugReportCount = useOpenBugReportCount(isAdmin);
   // A switched-off query still hands back what it has cached, so check the role here too.
   const openBugReports = isAdmin ? bugReportCount.data?.open ?? 0 : 0;
@@ -80,6 +85,16 @@ export default function DashboardPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [completingId, setCompletingId] = useState<string | null>(null);
   const [taskError, setTaskError] = useState<string | null>(null);
+  const [everyonesTasks, setEveryonesTasks] = useState(false);
+  const [allAlerts, setAllAlerts] = useState(false);
+  const [showDismissed, setShowDismissed] = useState(false);
+  const [alertBusy, setAlertBusy] = useState(false);
+  const [alertError, setAlertError] = useState<string | null>(null);
+  /** Read out after a dismissal, since the row just disappears. */
+  const [alertSaid, setAlertSaid] = useState("");
+  const alertsBox = useRef<HTMLDivElement>(null);
+  /** When the list last moved up a row, so a tap already on its way doesn't hit the next alert. */
+  const alertMovedAt = useRef(-Infinity);
   const participants: ParticipantSummaryDto[] = dashboard.data?.participants ?? [];
   const roster: AttendanceRosterEntryDto[] = dashboard.data?.todayRoster ?? [];
   const projects: ProjectDto[] = dashboard.data?.projects ?? [];
@@ -117,115 +132,17 @@ export default function DashboardPage() {
   const docAlertParticipants = participants.filter((p) => p.hasDocAlerts);
 
   // ── Alerts ────────────────────────────────────────────────────────────────────
-  const alertItems = useMemo(() => {
-    type AlertSev = "danger" | "warning" | "info";
-    // Dated alerts are built FIRST and document alerts collapse into a single summary row at
-    // the end. Seeding the list with one row per Star missing paperwork used to fill all five
-    // slots before the loop below ever ran, so an expired POS authorization — the alert with
-    // billing and legal consequences, and the one the client asked for by name — silently
-    // never appeared. A missing intake form is worth one line; a lapsed authorization is worth
-    // the top of the list.
-    const items: { severity: AlertSev; txt: string; sub: string; act: string; href: string }[] = [];
-
-    // POS authorizations and IPPs expiring within a month (or already expired) — in-app notification.
-    for (const p of participants) {
-      if (items.length >= 5) break;
-      if (!raisesRenewalAlerts(p.status)) continue;
-      for (const [iso, label] of [[p.authorizationExpiry, "POS authorization"], [p.ippExpiry, "IPP"]] as const) {
-        if (!iso || items.length >= 5) continue;
-        const days = Math.ceil((parseDate(iso).getTime() - Date.now()) / 86_400_000);
-        if (days > 31) continue;
-        items.push({
-          severity: days < 0 ? "danger" : "warning",
-          txt: days < 0
-            ? `${p.displayName} — ${label} expired`
-            : `${p.displayName} — ${label} expires in ${days} day${days === 1 ? "" : "s"}`,
-          sub: `${p.programName} · renew ${label}`,
-          act: "Review",
-          href: `/students/${p.id}`,
-        });
-      }
-    }
-
-    // Staff training / paperwork renewals (TB, CPR, harassment training) within 60 days or
-    // already lapsed. The API only fills these for admins.
-    for (const st of staff) {
-      if (items.length >= 6) break;
-      for (const a of st.trainingAlerts ?? []) {
-        if (items.length >= 6) break;
-        items.push({
-          severity: a.daysUntil < 0 ? "danger" : "warning",
-          txt: a.daysUntil < 0
-            ? `${st.fullName} — ${a.label} expired`
-            : `${st.fullName} — ${a.label} renews in ${a.daysUntil} day${a.daysUntil === 1 ? "" : "s"}`,
-          sub: `Staff onboarding · ${a.daysUntil < 0 ? "lapsed" : "due"} ${a.expiryDate}`,
-          act: "Review",
-          href: "/staff",
-        });
-      }
-    }
-
-    // Pathways 6/12-month reports coming due within a month.
-    for (const p of participants) {
-      if (items.length >= 6) break;
-      if (p.status !== "Active" && p.status !== "Attention") continue;
-      const due = nextPathwaysReportDue(p.startDate, p.programTrack);
-      if (!due || due.daysUntil > 31) continue;
-      items.push({
-        severity: "warning",
-        txt: `${p.displayName} — ${due.label} due in ${due.daysUntil} day${due.daysUntil === 1 ? "" : "s"}`,
-        sub: `Pathways · due ${due.due}`,
-        act: "Review",
-        href: `/students/${p.id}`,
-      });
-    }
-
-    const prospective = participants.filter((p) => p.status === "Prospective");
-    if (prospective.length && items.length < 5) {
-      items.push({
-        severity: "info",
-        txt: `${prospective.length} prospective star${prospective.length > 1 ? "s" : ""} awaiting follow-up`,
-        sub: "Assign a coordinator",
-        act: "Assign",
-        href: "/students",
-      });
-    }
-
-    const authPending = participants.filter((p) => p.status === "AuthPending");
-    if (authPending.length && items.length < 6) {
-      items.push({
-        severity: "warning",
-        txt: `${authPending.length} star${authPending.length > 1 ? "s" : ""} awaiting authorization`,
-        sub: "Admin/instructor sign-off needed",
-        act: "Review",
-        href: "/students",
-      });
-    }
-
-    // One row for all outstanding intake paperwork, not one per Star. Every imported Star
-    // starts with this unset, so per-Star rows would bury everything else on day one.
-    if (docAlertParticipants.length && items.length < 6) {
-      items.push({
-        severity: "warning",
-        txt: `${docAlertParticipants.length} star${docAlertParticipants.length > 1 ? "s" : ""} missing intake documents`,
-        sub: "Confirm intake paperwork on each star's profile",
-        act: "Review",
-        href: "/students",
-      });
-    }
-
-    // Added last but shown first, so it never uses up one of the slots counted above.
-    if (openBugReports > 0) {
-      items.unshift({
-        severity: "info",
-        txt: `${openBugReports} open bug report${openBugReports > 1 ? "s" : ""}`,
-        sub: "Problems people reported from inside the CRM",
-        act: "Review",
-        href: "/bug-reports",
-      });
-    }
-    return items;
-  }, [docAlertParticipants, participants, staff, openBugReports]);
+  const { alerts, dismissed } = useMemo(
+    () => buildAlerts({
+      participants: dashboard.data?.participants ?? [],
+      staff: dashboard.data?.staff ?? [],
+      hidden: dashboard.data?.hiddenAlerts ?? [],
+      openBugReports,
+    }),
+    [dashboard.data, openBugReports]
+  );
+  // The bug report row is extra: it must not push the sixth alert out of sight.
+  const alertRows = ALERT_ROWS + (openBugReports > 0 ? 1 : 0);
 
   // ── Upcoming events ────────────────────────────────────────────────────────────
   const upcoming = useMemo(() => {
@@ -240,7 +157,8 @@ export default function DashboardPage() {
         const d = parseDate(e.date);
         const colorHex = e.programId ? progColorById[e.programId] : undefined;
         return {
-          key: e.id,
+          // A repeating event is in here once per day it falls on, all with the same id.
+          key: `${e.id}:${e.date}`,
           d: String(d.getDate()).padStart(2, "0"),
           month: d.toLocaleDateString("en-US", { month: "short" }),
           title: e.title,
@@ -266,15 +184,24 @@ export default function DashboardPage() {
     [participants]
   );
 
-  // ── Open tasks list ─────────────────────────────────────────────────────────────
+  // ── Tasks list ──────────────────────────────────────────────────────────────────
+  // Same rule as the Tasks page: the staff member linked to this login, else a name match.
+  const myStaffId = user?.staffMemberId ?? staff.find((s) => !s.isFormer && s.fullName === user?.fullName)?.id ?? null;
+  const myTasks = openTasks.filter((x) => myStaffId !== null && x.t.assignedToId === myStaffId);
+  // Yours first (client, Dec 2026: people come here to review their own tasks). A login with no
+  // staff record has no tasks of its own, so it gets everyone's and no switch.
+  const showMine = myStaffId !== null && !everyonesTasks;
+  const listedTasks = showMine ? myTasks : openTasks;
   const taskItems = useMemo(
     () =>
-      openTasks
+      listedTasks
         .slice()
-        .sort((a, b) => (b.t.isOverdue ? 1 : 0) - (a.t.isOverdue ? 1 : 0))
-        .slice(0, 4)
+        // Soonest due first, so overdue ones lead; no date goes last.
+        .sort((a, b) => (a.t.dueDate ?? "9999").localeCompare(b.t.dueDate ?? "9999"))
+        .slice(0, TASK_ROWS)
         .map((x) => ({
           id: x.t.id,
+          href: `/tasks?edit=${x.t.id}`,
           nm: x.t.name,
           sub: x.project,
           due: x.t.isOverdue
@@ -284,7 +211,7 @@ export default function DashboardPage() {
               : x.t.taskStatus,
           overdue: x.t.isOverdue || x.t.taskStatus === "Overdue",
         })),
-    [openTasks]
+    [listedTasks]
   );
 
   async function completeTask(taskId: string) {
@@ -299,6 +226,33 @@ export default function DashboardPage() {
       setTaskError(describeApiError(e, "Couldn't mark the task done — try again."));
     } finally {
       setCompletingId(null);
+    }
+  }
+
+  /** Dismisses an alert for this person, or brings it back. The rest of the dashboard is untouched. */
+  async function setAlertHidden({ key, txt }: { key: string; txt: string }, hide: boolean) {
+    if (performance.now() - alertMovedAt.current < 250) return;
+    setAlertBusy(true);
+    setAlertError(null);
+    try {
+      const saved = hide ? await alertsApi.hide(key) : await alertsApi.show(key);
+      // A refetch already on its way would bring back the list from before this click. Stop it, and
+      // ask again below: something else (a finished task, coming back to the tab) wanted that data.
+      const reloading = queryClient.isFetching({ queryKey: queryKeys.dashboard }) > 0;
+      await queryClient.cancelQueries({ queryKey: queryKeys.dashboard });
+      queryClient.setQueryData<DashboardDto>(queryKeys.dashboard, (d) => d && {
+        ...d,
+        hiddenAlerts: [...(d.hiddenAlerts ?? []).filter((h) => h.alertKey !== key), ...(saved ? [saved] : [])],
+      });
+      if (reloading) void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard });
+      alertMovedAt.current = performance.now();
+      setAlertSaid(saved ? `Dismissed until ${shortDate(saved.hiddenUntil)}: ${txt}` : `Back in the list: ${txt}`);
+      // The button that was pressed is gone; keep keyboard and screen reader users in the box.
+      alertsBox.current?.focus({ preventScroll: true });
+    } catch (e) {
+      setAlertError(describeApiError(e, hide ? "Couldn't dismiss that alert. Try again." : "Couldn't bring that alert back. Try again."));
+    } finally {
+      setAlertBusy(false);
     }
   }
 
@@ -406,7 +360,43 @@ export default function DashboardPage() {
         {/* row 2: alerts + events */}
         <div className="adm-row2">
           <Widget id="alerts-heading" title="Alerts" icon={<AlertTriangle className="ico ico--warning" />} linkText="View all" linkHref="/students">
-            {loading ? <SkeletonList rows={3} /> : alertItems.length ? <AlertList items={alertItems} /> : <EmptyRow text="No open alerts" />}
+            {alertError && <div role="alert" style={{ padding: "6px 0", fontSize: 12, color: "var(--danger)" }}>{alertError}</div>}
+            {loading ? <SkeletonList rows={3} /> : (
+              <div ref={alertsBox} tabIndex={-1} style={{ outline: "none" }}>
+                <span className="sr-only" role="status">{alertSaid}</span>
+                {alerts.length ? (
+                  <AlertList items={allAlerts ? alerts : alerts.slice(0, alertRows)} onDismiss={(a) => setAlertHidden(a, true)} busy={alertBusy} />
+                ) : (
+                  <EmptyRow text={dismissed.length ? "No other alerts" : "No open alerts"} />
+                )}
+                {(alerts.length > alertRows || dismissed.length > 0) && (
+                  <div className="widget-foot">
+                    {alerts.length > alertRows && (
+                      <button type="button" aria-expanded={allAlerts} onClick={() => setAllAlerts((v) => !v)}>
+                        {allAlerts ? "Show fewer" : `Show ${alerts.length - alertRows} more`}
+                      </button>
+                    )}
+                    {dismissed.length > 0 && (
+                      <button type="button" aria-expanded={showDismissed} onClick={() => setShowDismissed((v) => !v)}>
+                        {dismissed.length} dismissed · {showDismissed ? "Hide" : "Show"}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {showDismissed && dismissed.map((a) => (
+                  <div className="alert-row is-dismissed" key={a.key}>
+                    <div className="body">
+                      <div className="txt">{a.txt}</div>
+                      <div className="sub">Dismissed until {shortDate(a.hiddenUntil)}, only for you</div>
+                    </div>
+                    <button type="button" className="ss-btn" disabled={alertBusy} onClick={() => setAlertHidden(a, false)}
+                      aria-label={`Bring back: ${a.txt}`}>
+                      Bring back
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </Widget>
 
           <Widget id="events-heading" title="Upcoming Events" icon={<Calendar className="ico ico--primary" />} linkText="Calendar" linkHref="/calendar">
@@ -442,7 +432,14 @@ export default function DashboardPage() {
             {loading ? <SkeletonList rows={3} /> : pipeline.length ? <PipelineList items={pipeline} /> : <EmptyRow text="No stars yet" />}
           </Widget>
 
-          <Widget id="tasks-heading" title="Open Tasks" icon={<CheckSquare className="ico ico--primary" />} linkText="View all" linkHref="/tasks">
+          <Widget id="tasks-heading" title={showMine ? "My Tasks" : "Open Tasks"} icon={<CheckSquare className="ico ico--primary" />}
+            linkText="View all" linkHref={showMine ? "/tasks?view=my" : "/tasks?view=project"}>
+            {!loading && myStaffId !== null && (
+              <div className="seg" role="group" aria-label="Whose tasks" style={{ marginTop: "var(--space-3)" }}>
+                <button type="button" className={showMine ? "is-active" : ""} aria-pressed={showMine} onClick={() => setEveryonesTasks(false)}>Mine ({myTasks.length})</button>
+                <button type="button" className={showMine ? "" : "is-active"} aria-pressed={!showMine} onClick={() => setEveryonesTasks(true)}>Everyone&apos;s ({openTasks.length})</button>
+              </div>
+            )}
             {taskError && (
               <div style={{ padding: "6px 0", fontSize: 12, color: "var(--danger)" }}>{taskError}</div>
             )}
@@ -451,7 +448,7 @@ export default function DashboardPage() {
             ) : taskItems.length ? (
               <TasksList items={taskItems} onComplete={completeTask} completingId={completingId} />
             ) : (
-              <EmptyRow text="No open tasks" />
+              <EmptyRow text={showMine ? "Nothing assigned to you right now" : "No open tasks"} />
             )}
           </Widget>
 

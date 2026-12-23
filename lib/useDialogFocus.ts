@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -13,12 +13,16 @@ const FOCUSABLE =
  */
 export function useDialogFocus<T extends HTMLElement>() {
   const ref = useRef<T>(null);
+  // Read while rendering: by the time an effect runs, an autoFocus field inside has the focus, and
+  // closing would hand it back to that field, which is gone.
+  const [opener] = useState(() => (typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null)));
 
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
-
-    const opener = document.activeElement as HTMLElement | null;
+    // One dialog opened from another: that button went with the first dialog, which has just handed
+    // focus back to where it was opened from.
+    const returnTo = opener?.isConnected ? opener : (document.activeElement as HTMLElement | null);
 
     const focusables = () =>
       Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE))
@@ -48,9 +52,9 @@ export function useDialogFocus<T extends HTMLElement>() {
     node.addEventListener("keydown", onKeyDown);
     return () => {
       node.removeEventListener("keydown", onKeyDown);
-      opener?.focus();
+      returnTo?.focus();
     };
-  }, []);
+  }, [opener]);
 
   return ref;
 }

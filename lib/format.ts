@@ -68,3 +68,18 @@ export function localMonthKey(d: Date = new Date()): string {
 export function localDateKey(d: Date = new Date()): string {
   return `${localMonthKey(d)}-${String(d.getDate()).padStart(2, "0")}`;
 }
+
+/**
+ * Calendar days from today to a yyyy-MM-dd date: 0 is today, negative is past, null when unset.
+ * Counted day to day, not from the current time: that was one too many before noon, so a form that
+ * lapsed yesterday still read "expires in 0 days".
+ */
+export function daysUntil(iso: string): number;
+export function daysUntil(iso: string | null): number | null;
+export function daysUntil(iso: string | null): number | null {
+  if (!iso) return null;
+  return Math.round((parseLocalDate(iso).getTime() - parseLocalDate(localDateKey()).getTime()) / 86_400_000);
+}
+
+/** Days from now as words: "today", "in 1 day", "in 12 days". */
+export const inDays = (n: number): string => (n === 0 ? "today" : `in ${n} day${n === 1 ? "" : "s"}`);

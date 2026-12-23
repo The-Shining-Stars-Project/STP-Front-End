@@ -15,7 +15,6 @@ import type {
   ScheduledSessionDto,
   SessionRosterDto,
   AttendanceStatus,
-  AttendanceNoteDto,
   ProgramSummaryDto,
 } from "@/lib/types/api";
 import {
@@ -23,6 +22,7 @@ import {
   AdHocStarter,
   RosterView,
   NoteModal,
+  mergeNotes,
   type Filter,
   todayStr,
   prettyDate,
@@ -30,13 +30,6 @@ import {
 import EmptyState from "../components/EmptyState";
 import EventsPanel from "./_events";
 import { FailedMarksBar, useFailedMarks } from "./_failed-marks";
-
-/** The server's notes, plus any saved on this page while a refetch was in flight. */
-function mergeNotes(server: AttendanceNoteDto[], local: AttendanceNoteDto[]): AttendanceNoteDto[] {
-  const known = new Set(server.map((n) => n.id));
-  const extra = local.filter((n) => !known.has(n.id));
-  return extra.length ? [...server, ...extra] : server;
-}
 
 export default function AttendancePage() {
   const { isAdmin, canManage } = useAuth();

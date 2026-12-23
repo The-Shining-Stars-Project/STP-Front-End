@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
+import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { parseLocalDate } from "@/lib/format";
 import { staffRoleAvatarClass } from "@/lib/staffRoles";
@@ -136,17 +137,13 @@ function formStatusOf(status: TaskStatus): AddTaskForm["status"] {
 /**
  * Deep links from the Calendar and Annual Planning (Oct 2026): /tasks?edit=<taskId> opens that
  * task's editor once the list has loaded; /tasks?add=<yyyy-mm-dd> opens Add task with that due
- * date. Admin pages render client-side only (AuthGuard), so reading the URL in an initializer
- * is safe. The param is read once; the URL isn't rewritten, so a refresh re-opens the same thing.
+ * date; /tasks?view=my (the dashboard) opens My tasks. The params come from useSearchParams, not
+ * window.location: on a click from another page, the address bar still shows that page when this one
+ * first renders. They are read once and then dropped from the address (see the page).
  */
-function readDeepLink(): { edit: string | null; add: string | null } {
-  try {
-    const q = new URLSearchParams(window.location.search);
-    const add = q.get("add");
-    return { edit: q.get("edit"), add: add && /^\d{4}-\d{2}-\d{2}$/.test(add) ? add : null };
-  } catch {
-    return { edit: null, add: null };
-  }
+function readDeepLink(q: { get(name: string): string | null }): { edit: string | null; add: string | null; mine: boolean } {
+  const add = q.get("add");
+  return { edit: q.get("edit"), add: add && /^\d{4}-\d{2}-\d{2}$/.test(add) ? add : null, mine: q.get("view") === "my" };
 }
 
 /** Assignee filter values besides a staff id. */
@@ -224,7 +221,17 @@ export default function TasksPage() {
   const queryClient = useQueryClient();
   // canManage mirrors the API's ManagementWrite policy, which POST /api/projects requires.
   const { user, canManage } = useAuth();
-  const projectsQ = useProjects();
+  const params = useSearchParams();
+  const [deepLink] = useState(() => readDeepLink(params));
+  // Left in the address, a refresh would make Next send later /tasks links back to it, whatever they
+  // ask for: a quick tap on another task would open this one. The timeout lets Next take over
+  // history.replaceState first, which it does after this page's own effects.
+  useEffect(() => {
+    if (params.size === 0) return;
+    const t = setTimeout(() => window.history.replaceState(null, "", "/tasks"), 0);
+    return () => clearTimeout(t);
+  }, [params]);
+  const projectsQ = useProjects(deepLink.edit ? "always" : true);
   const staffQ = useStaff();
   const staffList: StaffSummaryDto[] = staffQ.data ?? [];
   const projects = useMemo(
@@ -240,7 +247,6 @@ export default function TasksPage() {
   // Keyed by project id; projects start collapsed.
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
   const [doneTasks, setDoneTasks] = useState<Record<string, boolean>>({});
-  const [deepLink] = useState(readDeepLink);
   // ?add=<date> opens the Add task modal straight away with the due date filled in.
   const [modalOpen, setModalOpen] = useState(() => deepLink.add !== null);
   const [form, setForm] = useState<AddTaskForm>(() => (deepLink.add ? { ...EMPTY_TASK_FORM, due: deepLink.add } : EMPTY_TASK_FORM));
@@ -256,7 +262,7 @@ export default function TasksPage() {
   const [deleting, setDeleting] = useState(false);
   // "completed" = the Completed-by report. Open to all staff (Rachel, Oct 27: teammates pick up
   // each other's tasks, so seeing who finished what is fine).
-  const [view, setView] = useState<"project" | "my" | "all" | "completed">("project");
+  const [view, setView] = useState<"project" | "my" | "all" | "completed">(deepLink.mine ? "my" : "project");
   // Grab bag (Rachel, Oct 2026): open tasks with a role and nobody assigned, for anyone to take.
   const [grabBagOnly, setGrabBagOnly] = useState(false);
   const [taking, setTaking] = useState<string | null>(null);
@@ -276,10 +282,11 @@ export default function TasksPage() {
   }
 
   // The ?edit= deep link: open that task's editor once the projects are here. Same
-  // adjust-during-render pattern as above. A task that no longer exists simply isn't opened.
+  // adjust-during-render pattern as above. The saved list may predate the task, so only a fresh one
+  // can say it doesn't exist; then nothing opens.
   if (pendingEditId !== null && projectsQ.data) {
     const target = projects.flatMap((p) => p.tasks).find((t) => t.id === pendingEditId);
-    setPendingEditId(null);
+    if (target || projectsQ.isFetchedAfterMount) setPendingEditId(null);
     if (target) {
       setForm({
         editingId: target.id, name: target.name, ctx: target.ctx ?? "",
@@ -562,7 +569,7 @@ export default function TasksPage() {
           clearDueDate: !form.due,
           taskStatus: STATUS_API_MAP[form.status],
           // No due date = no repeat (the picker is disabled then, but a cleared date must stop it).
-          ...(form.due ? repeatToDto(form.repeat) : { repeatFrequency: "None" as const }),
+          ...(form.due ? repeatToDto(form.repeat, form.due) : { repeatFrequency: "None" as const }),
         });
       } else {
         await tasksApi.addTask(proj.id, {
@@ -574,7 +581,7 @@ export default function TasksPage() {
           priority: PRIO_API_MAP[form.prio] as "High" | "Medium" | "Low",
           dueDate: form.due || undefined,
           status: STATUS_API_MAP[form.status],
-          ...(form.due ? repeatToDto(form.repeat) : {}),
+          ...(form.due ? repeatToDto(form.repeat, form.due) : {}),
         });
         setCollapsedMap((prev) => ({ ...prev, [proj.id]: false }));
       }

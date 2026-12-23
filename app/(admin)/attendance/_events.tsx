@@ -12,8 +12,10 @@ import { useAuth } from "@/lib/auth/AuthProvider";
 import { useEscapeKey } from "@/lib/useEscapeKey";
 import EmptyState from "../components/EmptyState";
 import ClearMarkButton from "./_clear-mark";
+import { NoteButton, NoteModal, mergeNotes } from "./_components";
 import { FailedMarksBar, useFailedMarks } from "./_failed-marks";
 import type {
+  AttendanceNoteDto,
   AttendanceStatus,
   EventCandidateDto,
   EventCategory,
@@ -50,6 +52,12 @@ const CATEGORIES: { value: EventCategory; label: string }[] = [
   { value: "Event", label: "Event" },
 ];
 
+/** A fresh register that keeps any note saved here while it was on its way. */
+function keepingNotes(fresh: EventRosterDto, current: EventRosterDto): EventRosterDto {
+  const mine = new Map(current.entries.map((e) => [e.recordId, e.notes]));
+  return { ...fresh, entries: fresh.entries.map((e) => ({ ...e, notes: mergeNotes(e.notes, mine.get(e.recordId) ?? []) })) };
+}
+
 export default function EventsPanel({ canManage }: { canManage: boolean }) {
   const { isAdmin } = useAuth();
   const sites: SiteDto[] = useReferenceLists().data?.sites ?? [];
@@ -67,6 +75,10 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
   const [selected, setSelected] = useState<EventRosterDto | null>(null);
   const [creating, setCreating] = useState(false);
   const [adding, setAdding] = useState(false);
+  /** The record whose notes are open. */
+  const [noteFor, setNoteFor] = useState<string | null>(null);
+  /** A star with notes whose removal is waiting for a second yes. */
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
 
   const loadEvents = useCallback(() => {
     const { from, to } = monthBounds(month);
@@ -104,7 +116,7 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
       setStatus(entry.status, status);
       markFailed(recordId, entry.participantName, describeApiError(err, "Mark them again."));
       // Then take the server's version, unless the user has since left this event.
-      eventsApi.roster(eventId).then((r) => setSelected((s) => (s?.event.id === eventId ? r : s))).catch(() => {});
+      eventsApi.roster(eventId).then((r) => setSelected((s) => (s?.event.id === eventId ? keepingNotes(r, s) : s))).catch(() => {});
     });
     savingMarks.current.set(recordId, saving);
     void saving.then(() => { if (savingMarks.current.get(recordId) === saving) savingMarks.current.delete(recordId); });
@@ -129,10 +141,18 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
     } catch (e) { fail(e, "Couldn't reopen this event."); }
   }
 
-  // Two-click delete for an event that should not exist. Admin only; erases its marks.
+  /** Is this the second half of a double-tap? The button that confirms appears where the first one was. */
+  const lastRemoveTap = useRef(-Infinity);
+  function isDoubleTap(e: { timeStamp: number }) {
+    const quick = e.timeStamp - lastRemoveTap.current < 500;
+    lastRemoveTap.current = e.timeStamp;
+    return quick;
+  }
+
+  // Two-click delete for an event that should not exist. Admin only; erases its marks and notes.
   const [confirmDelete, setConfirmDelete] = useState(false);
-  async function deleteEvent() {
-    if (!selected) return;
+  async function deleteEvent(tap: { timeStamp: number }) {
+    if (!selected || isDoubleTap(tap)) return;
     if (!confirmDelete) { setConfirmDelete(true); return; }
     try {
       await eventsApi.remove(selected.event.id);
@@ -142,27 +162,52 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
     } catch (e) { setConfirmDelete(false); fail(e, "Couldn't delete this event."); }
   }
 
-  async function removeStar(participantId: string, recordId: string) {
-    if (!selected) return;
+  /** Notes only: a mark that is still saving must keep showing what was tapped. */
+  function takeNotes(eventId: string, notesOf: (recordId: string) => AttendanceNoteDto[] | undefined) {
+    setSelected((s) => (s?.event.id === eventId
+      ? { ...s, entries: s.entries.map((e) => ({ ...e, notes: mergeNotes(notesOf(e.recordId) ?? e.notes, e.notes) })) }
+      : s));
+  }
+
+  const [removing, setRemoving] = useState(false);
+  /** When the rows last moved up, so a tap already on its way doesn't remove the next star. */
+  const rowsMovedAt = useRef(-Infinity);
+  async function removeStar(tap: { timeStamp: number }, { participantId, recordId, notes }: EventRosterDto["entries"][number]) {
+    if (!selected || removing || isDoubleTap(tap) || tap.timeStamp - rowsMovedAt.current < 500) return;
+    // Their notes would go with them, so the first tap asks.
+    if (notes.length > 0 && confirmRemove !== recordId) { setConfirmRemove(recordId); return; }
+    const eventId = selected.event.id;
+    setConfirmRemove(null);
+    setRemoving(true);
     try {
       // "Clear, then remove" in quick succession: the API refuses a star whose clear hasn't landed.
       await savingMarks.current.get(recordId);
-      await eventsApi.removeParticipant(selected.event.id, participantId);
-      openEvent(selected.event.id);
-    } catch (e) { fail(e, "Couldn't remove that star."); }
+      await eventsApi.removeParticipant(eventId, participantId, notes.length);
+      setError(null);
+      setSelected((s) => (s?.event.id === eventId ? { ...s, entries: s.entries.filter((e) => e.recordId !== recordId) } : s));
+    } catch (e) {
+      fail(e, "Couldn't remove that star.");
+      // A note added on another device is why the API refuses, and the next tap must ask about it.
+      await eventsApi.roster(eventId).then((r) => setSelected((s) => (s?.event.id === eventId ? keepingNotes(r, s) : s))).catch(() => {});
+    } finally {
+      rowsMovedAt.current = performance.now();
+      setRemoving(false);
+    }
   }
 
   // ── roster view ─────────────────────────────────────────────────────────────
   if (selected) {
     const ev = selected.event;
     const locked = ev.status === "Submitted";
+    const noteEntry = selected.entries.find((e) => e.recordId === noteFor);
+    const noteCount = selected.entries.reduce((n, e) => n + e.notes.length, 0);
     return (
       <>
         <FailedMarksBar failed={failed} onDismiss={clearFailed} />
         {error && <ErrorBar text={error} onClose={() => setError(null)} />}
 
         <button type="button" className="ss-btn" style={{ marginBottom: "var(--space-3)" }}
-          onClick={() => { setSelected(null); setConfirmDelete(false); clearFailed(); loadEvents(); }}>
+          onClick={() => { setSelected(null); setConfirmDelete(false); setConfirmRemove(null); clearFailed(); loadEvents(); }}>
           ← All events
         </button>
 
@@ -196,9 +241,9 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
               )}
               {isAdmin && (
                 <button type="button" className="ss-btn" onClick={deleteEvent}
-                  title="Delete this event and its attendance marks"
+                  title="Delete this event, its attendance marks and its notes"
                   style={confirmDelete ? { background: "var(--danger)", color: "#fff", borderColor: "var(--danger)" } : { color: "var(--danger)" }}>
-                  <Trash2 className="ss-btn-icon" />{confirmDelete ? "Confirm delete" : "Delete event"}
+                  <Trash2 className="ss-btn-icon" />{!confirmDelete ? "Delete event" : noteCount === 0 ? "Confirm delete" : `Confirm delete (and ${noteCount} note${noteCount === 1 ? "" : "s"})`}
                 </button>
               )}
             </span>
@@ -245,15 +290,31 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
                       {canManage && !locked && e.canMark && (
                         <ClearMarkButton starName={e.participantName} status={e.status} onClear={() => mark(e, "Unmarked")} />
                       )}
-                      {canManage && !locked && (
+                      {/* Not tied to Submit, as in class attendance: people remember things later. */}
+                      <NoteButton count={e.notes.length} starName={e.participantName} onClick={() => setNoteFor(e.recordId)} />
+                      {canManage && !locked && confirmRemove === e.recordId && (
+                        <>
+                          <button type="button" className="ss-btn" style={{ background: "var(--danger)", color: "#fff", borderColor: "var(--danger)" }}
+                            onClick={(tap) => removeStar(tap, e)}>
+                            <Trash2 className="ss-btn-icon" />Remove and delete {e.notes.length === 1 ? "the note" : `${e.notes.length} notes`}
+                          </button>
+                          <button type="button" className="ss-btn" autoFocus onClick={(tap) => {
+                            if (isDoubleTap(tap)) return;
+                            // This button is about to go; keep the keyboard on this star's row.
+                            tap.currentTarget.closest("[data-mark-row]")?.querySelector<HTMLElement>("[data-mark-name]")?.focus();
+                            setConfirmRemove(null);
+                          }}>Keep</button>
+                        </>
+                      )}
+                      {canManage && !locked && confirmRemove !== e.recordId && (
                         <button type="button"
-                          onClick={() => removeStar(e.participantId, e.recordId)}
-                          disabled={e.status !== "Unmarked"}
+                          onClick={(tap) => removeStar(tap, e)}
+                          disabled={removing || e.status !== "Unmarked"}
                           title={e.status !== "Unmarked"
                             ? "Clear their mark before removing them."
                             : `Remove ${e.participantName} from this event`}
                           aria-label={`Remove ${e.participantName}`}
-                          style={{ border: "none", background: "none", cursor: e.status !== "Unmarked" ? "not-allowed" : "pointer", color: "var(--fg-tertiary)", opacity: e.status !== "Unmarked" ? 0.35 : 1, display: "inline-flex" }}>
+                          style={{ border: "none", background: "none", cursor: removing || e.status !== "Unmarked" ? "not-allowed" : "pointer", color: "var(--fg-tertiary)", opacity: removing || e.status !== "Unmarked" ? 0.35 : 1, display: "inline-flex", alignItems: "center", justifyContent: "center", width: 34, height: 34, marginRight: -8 }}>
                           <X style={{ width: 14, height: 14 }} />
                         </button>
                       )}
@@ -264,6 +325,16 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
             )}
           </div>
         </div>
+
+        {noteEntry && (
+          <EventNoteBox
+            eventId={ev.id}
+            entry={noteEntry}
+            dateLabel={`${ev.title} · ${prettyDay(ev.date)}`}
+            onNotes={(notesOf) => takeNotes(ev.id, notesOf)}
+            onClose={() => setNoteFor(null)}
+          />
+        )}
 
         {adding && (
           <AddStarsModal
@@ -337,6 +408,68 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
         />
       )}
     </>
+  );
+}
+
+/**
+ * The class note box, for one star at an event. Mounted when it opens, so the text starts empty and
+ * the notes are checked again: someone may have added one on another device.
+ */
+function EventNoteBox({ eventId, entry, dateLabel, onNotes, onClose }: {
+  eventId: string;
+  entry: EventRosterDto["entries"][number];
+  dateLabel: string;
+  onNotes: (notesOf: (recordId: string) => AttendanceNoteDto[] | undefined) => void;
+  onClose: () => void;
+}) {
+  const [text, setText] = useState("");
+  const [type, setType] = useState<AttendanceNoteDto["noteType"]>("observation");
+  const [saving, setSaving] = useState(false);
+  const [checking, setChecking] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const latest = useRef(onNotes);
+  useEffect(() => { latest.current = onNotes; });
+  useEffect(() => {
+    let open = true;
+    eventsApi.roster(eventId)
+      .then((r) => {
+        const fresh = new Map(r.entries.map((e) => [e.recordId, e.notes]));
+        if (open) latest.current((id) => fresh.get(id));
+      })
+      .catch((e) => { if (open) setError(describeApiError(e, "Couldn't check for newer notes. Showing the notes from when this event was opened.")); })
+      .finally(() => { if (open) setChecking(false); });
+    return () => { open = false; };
+  }, [eventId]);
+
+  async function save() {
+    if (!text.trim()) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const note = await eventsApi.addNote(entry.recordId, { content: text.trim(), noteType: type });
+      onNotes((id) => (id === entry.recordId ? [...entry.notes.filter((n) => n.id !== note.id), note] : undefined));
+      onClose();
+    } catch (e) {
+      setError(describeApiError(e, "Couldn't save the note. Your text is still here; try again."));
+      setSaving(false);
+    }
+  }
+
+  return (
+    <NoteModal
+      entry={{ displayName: entry.participantName, notes: entry.notes }}
+      dateLabel={dateLabel}
+      noteText={text}
+      setNoteText={setText}
+      noteType={type}
+      setNoteType={setType}
+      saving={saving}
+      refreshing={checking}
+      error={error}
+      onClose={onClose}
+      onSave={save}
+    />
   );
 }
 

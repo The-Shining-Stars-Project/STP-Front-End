@@ -61,8 +61,9 @@ export const useChecklistTemplate = () =>
 export const useDashboard = () =>
   useQuery({ queryKey: queryKeys.dashboard, queryFn: () => dashboardApi.get(), staleTime: 15_000 });
 
-export const useProjects = () =>
-  useQuery({ queryKey: queryKeys.projects, queryFn: () => tasksApi.getProjects() });
+/** `refetchOnMount: "always"` asks again even when the saved list is recent (a link to a brand-new task). */
+export const useProjects = (refetchOnMount: true | "always" = true) =>
+  useQuery({ queryKey: queryKeys.projects, queryFn: () => tasksApi.getProjects(), refetchOnMount });
 
 export const useUsers = (enabled = true) =>
   useQuery({ queryKey: queryKeys.users, queryFn: () => authApi.listUsers(), enabled });

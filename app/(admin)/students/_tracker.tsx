@@ -22,7 +22,6 @@ import type {
   UpsertMonthlySummaryDto,
 } from "@/lib/types/api";
 
-const NOTE_WEEKS = [1, 2, 3, 4];
 const NOTE_KINDS: { kind: GoalBankKind; label: string }[] = [
   { kind: "Strength", label: "Strengths observed" },
   { kind: "AreaForImprovement", label: "Areas for improvement" },
@@ -277,7 +276,7 @@ export default function TrackerWidget({ participantId, tracks = ["PartTime"] }: 
                   <div key={kind}>
                     <div style={{ fontSize: "var(--fs-body)", fontWeight: "var(--w-medium)", marginBottom: 6 }}>{label}</div>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "var(--space-2)" }}>
-                      {NOTE_WEEKS.map((w) => {
+                      {WEEKS.map((w) => {
                         const cellKey = `${kind}:${w}`;
                         const sel = noteMap.get(cellKey);
                         const opts = goalBank.filter((g) => g.kind === kind);

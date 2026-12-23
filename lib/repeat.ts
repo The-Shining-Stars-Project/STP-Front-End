@@ -1,5 +1,5 @@
 import { parseLocalDate } from "./format";
-import type { RepeatFrequency } from "./types/api";
+import type { RepeatFrequency, RepeatMonthlyOn } from "./types/api";
 
 /**
  * Repeat (Oct 2026) — the form shape shared by the event and task modals, and the plain-English
@@ -11,11 +11,13 @@ export type RepeatForm = {
   interval: number;
   /** 0 = Sunday … 6 = Saturday (Weekly only). */
   weekdays: number[];
+  /** Monthly only. Read it through `fitMonthlyOn`: the date may have moved since it was picked. */
+  monthlyOn: RepeatMonthlyOn;
   /** yyyy-MM-dd, or "" for no end. */
   until: string;
 };
 
-export const NO_REPEAT: RepeatForm = { frequency: "None", interval: 1, weekdays: [], until: "" };
+export const NO_REPEAT: RepeatForm = { frequency: "None", interval: 1, weekdays: [], monthlyOn: "DayOfMonth", until: "" };
 
 export const WEEKDAYS = [
   { n: 0, short: "S", abbr: "Sun", name: "Sunday" },
@@ -35,22 +37,51 @@ const UNIT: Record<Exclude<RepeatFrequency, "None">, [string, string]> = {
 };
 
 /** The pieces of a DTO that describe its repeat, as a form value. */
-export function repeatFromDto(d: { repeatFrequency?: RepeatFrequency; repeatInterval?: number; repeatWeekdays?: number[]; repeatUntil?: string | null }): RepeatForm {
+export function repeatFromDto(d: { repeatFrequency?: RepeatFrequency; repeatInterval?: number; repeatWeekdays?: number[]; repeatMonthlyOn?: RepeatMonthlyOn; repeatUntil?: string | null }): RepeatForm {
   return {
     frequency: d.repeatFrequency ?? "None",
     interval: Math.max(1, d.repeatInterval ?? 1),
     weekdays: [...(d.repeatWeekdays ?? [])].sort(),
+    monthlyOn: d.repeatMonthlyOn ?? "DayOfMonth",
     until: d.repeatUntil ?? "",
   };
 }
 
-/** The request fields for a repeat form value. */
-export function repeatToDto(r: RepeatForm) {
+// ── Monthly on a weekday (Jan 2027): "the 3rd Sunday", "the last Friday" ─────────
+
+const isLastOfItsWeekday = (d: Date) => d.getDate() + 7 > new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+
+/**
+ * The ways a series starting on this date can repeat monthly. A 5th Sunday is only ever "the last":
+ * most months have no 5th. The API refuses anything else (RecurrenceRule.CheckMonthlyOn).
+ */
+export function monthlyChoices(startIso: string): RepeatMonthlyOn[] {
+  const d = parseLocalDate(startIso);
+  return ["DayOfMonth", ...(d.getDate() <= 28 ? ["NthWeekday" as const] : []), ...(isLastOfItsWeekday(d) ? ["LastWeekday" as const] : [])];
+}
+
+/** The picked choice, or the nearest one the date allows when the date has moved since. */
+export function fitMonthlyOn(on: RepeatMonthlyOn, startIso?: string | null): RepeatMonthlyOn {
+  if (!startIso || monthlyChoices(startIso).includes(on)) return on;
+  return on === "LastWeekday" ? "NthWeekday" : "LastWeekday";
+}
+
+/** "the 17th", "the 3rd Sunday" or "the last Sunday". */
+export function monthlyPhrase(on: RepeatMonthlyOn, startIso: string): string {
+  const d = parseLocalDate(startIso);
+  if (on === "DayOfMonth") return `the ${ordinal(d.getDate())}`;
+  const { name } = WEEKDAYS[d.getDay()];
+  return on === "LastWeekday" ? `the last ${name}` : `the ${ordinal(Math.ceil(d.getDate() / 7))} ${name}`;
+}
+
+/** The request fields for a repeat form value. `startIso` is the date it will be saved with. */
+export function repeatToDto(r: RepeatForm, startIso: string) {
   if (r.frequency === "None") return { repeatFrequency: "None" as RepeatFrequency };
   return {
     repeatFrequency: r.frequency,
     repeatInterval: r.interval,
     repeatWeekdays: r.frequency === "Weekly" ? r.weekdays : [],
+    repeatMonthlyOn: r.frequency === "Monthly" ? fitMonthlyOn(r.monthlyOn, startIso) : undefined,
     repeatUntil: r.until || undefined,
   };
 }
@@ -74,8 +105,9 @@ export function repeatSummary(r: RepeatForm, startIso?: string | null): string {
     const days = r.weekdays.length > 0 ? r.weekdays : start ? [start.getDay()] : [];
     if (days.length > 0) s += ` on ${[...days].sort().map((d) => WEEKDAYS[d].abbr).join(", ")}`;
   } else if (r.frequency === "Monthly" && start) {
-    const day = start.getDate();
-    s += day > 28 ? ` on the ${ordinal(day)} (the last day in shorter months)` : ` on the ${ordinal(day)}`;
+    const on = fitMonthlyOn(r.monthlyOn, startIso);
+    s += ` on ${monthlyPhrase(on, startIso!)}`;
+    if (on === "DayOfMonth" && start.getDate() > 28) s += " (the last day in shorter months)";
   } else if (r.frequency === "Yearly" && start) {
     s += ` on ${start.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
   }

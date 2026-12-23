@@ -31,7 +31,7 @@ import type {
   ScheduledSessionDto,
   SessionRosterDto,
   AttendanceStatus,
-  AttendanceRosterEntryDto,
+  AttendanceNoteDto,
   ProgramSummaryDto,
 } from "@/lib/types/api";
 import { useDialogFocus } from "@/lib/useDialogFocus";
@@ -76,6 +76,36 @@ export function prettyDate(yyyyMMdd: string) {
 /** AttendanceNotes.Content column limit. Longer notes used to fail without a word (client, Oct 2026). */
 export const NOTE_MAX_LENGTH = 1000;
 
+/** The server's notes, plus any saved on this page while a refetch was in flight. */
+export function mergeNotes(server: AttendanceNoteDto[], local: AttendanceNoteDto[]): AttendanceNoteDto[] {
+  const known = new Set(server.map((n) => n.id));
+  const extra = local.filter((n) => !known.has(n.id));
+  return extra.length ? [...server, ...extra] : server;
+}
+
+/** "Add note" / "Notes (2)" beside a star, on the class roster and on an event. */
+export function NoteButton({ count, starName, onClick }: { count: number; starName: string; onClick: () => void }) {
+  const label = count ? `Notes (${count})` : "Add note";
+  const Icon = count ? MessageSquareText : MessageSquare;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`${label}: ${starName}`}
+      style={{
+        background: "none",
+        border: `0.5px solid ${count ? "var(--border-hover)" : "var(--border)"}`,
+        borderRadius: 8, padding: "5px 9px", cursor: "pointer",
+        color: count ? "var(--primary)" : "var(--fg-tertiary)",
+        display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, whiteSpace: "nowrap",
+      }}
+    >
+      <Icon style={{ width: 13, height: 13 }} />
+      {label}
+    </button>
+  );
+}
+
 export function NoteModal({
   entry,
   dateLabel,
@@ -89,7 +119,7 @@ export function NoteModal({
   onClose,
   onSave,
 }: {
-  entry: AttendanceRosterEntryDto;
+  entry: { displayName: string; notes: AttendanceNoteDto[] };
   dateLabel: string;
   noteText: string;
   setNoteText: (v: string) => void;
@@ -138,7 +168,8 @@ export function NoteModal({
                 {entry.notes.map((n) => (
                   <div key={n.id} style={{ border: "0.5px solid var(--border)", borderRadius: 8, padding: "8px 10px" }}>
                     <span className={`ss-notetag ${n.noteType}`} style={{ marginBottom: 4, display: "inline-block" }}>{n.noteType}</span>
-                    <div style={{ fontSize: 13, color: "var(--fg)" }}>{n.content}</div>
+                    {n.authorName && <span style={{ marginLeft: 8, fontSize: 12, color: "var(--fg-tertiary)" }}>{n.authorName}</span>}
+                    <div style={{ fontSize: 13, color: "var(--fg)", overflowWrap: "anywhere" }}>{n.content}</div>
                   </div>
                 ))}
               </div>
@@ -168,14 +199,17 @@ export function NoteModal({
               <div className="ss-label" style={{ marginBottom: 8 }}>Note type</div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {(["observation", "concern"] as const).map((t) => (
-                  <span
+                  <button
                     key={t}
+                    type="button"
                     className={`ss-notetag ${t}`}
-                    style={{ cursor: "pointer", opacity: noteType === t ? 1 : 0.45, outline: noteType === t ? "1.5px solid currentColor" : "none", outlineOffset: 1 }}
+                    aria-pressed={noteType === t}
+                    style={{ minHeight: 34, fontFamily: "inherit", border: `1.5px solid ${noteType === t ? "currentColor" : "transparent"}`, cursor: "pointer" }}
                     onClick={() => setNoteType(t)}
                   >
+                    {noteType === t && <Check aria-hidden="true" style={{ width: 12, height: 12 }} />}
                     {t.charAt(0).toUpperCase() + t.slice(1)}
-                  </span>
+                  </button>
                 ))}
               </div>
             </div>
@@ -551,19 +585,7 @@ export function RosterView({
                     </div>
                   </td>
                   <td style={{ padding: "10px 16px", textAlign: "center" }}>
-                    <button
-                      onClick={() => onOpenNote(r.recordId)}
-                      style={{
-                        background: "none",
-                        border: `0.5px solid ${r.notes.length ? "var(--border-hover)" : "var(--border)"}`,
-                        borderRadius: 8, padding: "5px 9px", cursor: "pointer",
-                        color: r.notes.length ? "var(--primary)" : "var(--fg-tertiary)",
-                        display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, whiteSpace: "nowrap",
-                      }}
-                    >
-                      {r.notes.length ? <MessageSquareText style={{ width: 13, height: 13 }} /> : <MessageSquare style={{ width: 13, height: 13 }} />}
-                      {r.notes.length ? `Notes (${r.notes.length})` : "Add note"}
-                    </button>
+                    <NoteButton count={r.notes.length} starName={r.displayName} onClick={() => onOpenNote(r.recordId)} />
                   </td>
                 </tr>
               ))}

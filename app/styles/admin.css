@@ -109,6 +109,14 @@
 .alert-row .txt { font-size: var(--fs-body); }
 .alert-row .sub { font-size: var(--fs-meta); color: var(--fg-secondary); margin-top: 1px; }
 .alert-row .act { font-size: var(--fs-meta); color: var(--primary); text-decoration: none; font-weight: var(--w-medium); white-space: nowrap; }
+/* 34px to tap, drawn no taller than the row's text. */
+.alert-row .dismiss { flex: 0 0 34px; height: 34px; margin: -8px -8px -8px -6px; display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: var(--r-md); background: none; color: var(--fg-tertiary); cursor: pointer; }
+.alert-row .dismiss:hover { background: var(--bg-secondary); color: var(--fg); }
+.alert-row .dismiss:disabled { opacity: 0.4; cursor: default; }
+.alert-row .dismiss svg { width: 14px; height: 14px; }
+.alert-row.is-dismissed .txt { color: var(--fg-secondary); }
+.widget-foot { display: flex; flex-wrap: wrap; gap: 0 var(--space-4); }
+.widget-foot button { min-height: 34px; padding: 0; border: none; background: none; font-family: var(--font-sans); font-size: var(--fs-meta); font-weight: var(--w-medium); color: var(--primary); cursor: pointer; }
 
 /* ---- Event rows ----------------------------------------- */
 .event-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: var(--bw) solid var(--border); }
@@ -133,6 +141,8 @@
 .task-row:last-child { border-bottom: none; }
 .task-row .grow { flex: 1; min-width: 0; }
 .task-row .nm { font-size: var(--fs-body); }
+.task-row a.nm { display: block; color: inherit; text-decoration: none; }
+.task-row a.nm:hover { text-decoration: underline; }
 .task-row .sub { font-size: var(--fs-meta); color: var(--fg-secondary); margin-top: 1px; }
 .task-row .due { font-size: var(--fs-meta); white-space: nowrap; color: var(--fg-secondary); }
 .task-row .due.overdue { color: var(--danger); font-weight: var(--w-medium); }

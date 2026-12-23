@@ -234,7 +234,7 @@ function EventModal({
       timeRange: form.timeRange.trim() || undefined,
       meta: form.details.trim() || undefined,
       siteIds: form.siteIds,
-      ...repeatToDto(form.repeat),
+      ...repeatToDto(form.repeat, form.date),
     };
     try {
       const saved = existing

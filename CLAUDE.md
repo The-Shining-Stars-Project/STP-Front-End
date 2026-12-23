@@ -88,6 +88,18 @@ route protection lives in `proxy.ts`, not `middleware.ts`.
 - Show a star's `displayName` (or `participantName`): the API puts the preferred name first. Use
   `fullName` only in edit forms and CSVs. Search both.
 - Former and not-interested stars raise no POS / IPP alerts (`raisesRenewalAlerts`).
+- Dashboard alerts are built in `dashboard/_alerts.ts`. Dated ones have a key and can be dismissed (two
+  weeks, that person only); running totals can't. Keep the key format: changing it brings back
+  everything people dismissed.
+- Count days to a date with `daysUntil` (`lib/format`), never from `Date.now()`: that is one too many
+  before noon.
+- Read a page's `?params` with `useSearchParams`, not `window.location`: on a click from another page
+  the address bar still shows that page when the new one first renders.
+- After a full load on `/tasks?edit=…`, Next sends other `/tasks` links back to that address until it has
+  fetched them. So Tasks drops its `?params` once it has read them, and the plain page is linked as
+  `/tasks?view=project`.
+- If a tap makes a delete button appear, or moves the next row up, ignore a tap that comes right after
+  (`isDoubleTap` and `rowsMovedAt` in `attendance/_events.tsx`). iPad double-taps have cleared marks before.
 - A teacher only sees their programs' stars. An empty screen for a teacher usually means an
   unlinked staff record, not a bug.
 - Dual-enrolled stars show under both programs (match `programId` OR `secondaryProgramId`).
@@ -111,6 +123,9 @@ route protection lives in `proxy.ts`, not `middleware.ts`.
   `seriesStart` the first one. Key rows by `${id}:${date}`, not `id`, or a weekly series collides.
 - Editing or removing an occurrence asks This event / This and following / All events, and passes
   `scope` + `occurrence` to `calendarApi`. After any save, reload the months; don't splice.
+- "3rd Sunday" / "last Friday" is `monthlyOn`. What a date allows comes from `monthlyChoices`, and
+  `fitMonthlyOn` adjusts the pick when the date moves; both mirror the API's `RecurrenceRule`, which
+  refuses anything else.
 - Use `RepeatPicker` and `lib/repeat` (`repeatSummary`, `repeatToDto`) rather than new copies.
   Show a repeat with an icon and words, never colour alone.
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -85,7 +85,8 @@ const SECTIONS: NavSection[] = [
   {
     label: "Staff",
     items: [
-      { href: "/tasks", label: "Tasks", icon: CheckSquare },
+      // Not plain /tasks: in a tab opened on /tasks?edit=…, Next sends a plain link back to that address.
+      { href: "/tasks?view=project", label: "Tasks", icon: CheckSquare },
       { href: "/documents", label: "Scripts & Lesson Plans", icon: BookOpen },
     ],
   },
@@ -107,6 +108,7 @@ export default function AdminSidebar() {
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const [reporting, setReporting] = useState(false);
+  const menuBtn = useRef<HTMLButtonElement>(null);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>(
     () => Object.fromEntries(SECTIONS.map((s) => [s.label, false]))
   );
@@ -153,6 +155,7 @@ export default function AdminSidebar() {
     <>
       <button
         type="button"
+        ref={menuBtn}
         className="adm-menu-btn"
         aria-label={open ? "Close menu" : "Open menu"}
         aria-expanded={open}
@@ -235,7 +238,13 @@ export default function AdminSidebar() {
 
       {/* Always visible, unlike the collapsed sections above. The sidebar also sits outside the
           page error boundary, so this still works on a page that crashed. */}
-      <button type="button" className="ss-nav-item adm-report-btn" onClick={() => { setOpen(false); setReporting(true); }}>
+      <button type="button" className="ss-nav-item adm-report-btn" onClick={() => {
+        // On a small screen this drawer slides away; closing the form should hand focus to something on screen.
+        // (On a wide one the menu button is hidden, so this does nothing.)
+        menuBtn.current?.focus();
+        setOpen(false);
+        setReporting(true);
+      }}>
         <LifeBuoy className="ss-nav-icon" />
         <span className="ss-nav-label">Report a problem</span>
       </button>

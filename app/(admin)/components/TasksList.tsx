@@ -1,9 +1,10 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { Check } from "lucide-react";
 
-type Task = { id: string; nm: string; sub: string; due: string; overdue?: boolean };
+type Task = { id: string; nm: string; sub: string; due: string; overdue?: boolean; href: string };
 
 export default function TasksList({
   items,
@@ -31,7 +32,7 @@ export default function TasksList({
               <Check />
             </button>
             <div className="grow">
-              <div className="nm">{t.nm}</div>
+              <Link className="nm" href={t.href}>{t.nm}</Link>
               <div className="sub">{t.sub}</div>
             </div>
             <span className={`due${t.overdue ? " overdue" : ""}`}>{t.due}</span>

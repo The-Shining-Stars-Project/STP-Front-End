@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { parseLocalDate } from "@/lib/format";
+import { daysUntil, inDays, parseLocalDate } from "@/lib/format";
 import { nextPathwaysReportDue } from "@/lib/pathwaysReports";
 import {
   ArrowLeft,
@@ -55,12 +55,6 @@ const STATUS_BADGE: Record<ParticipantStatus, { cls: string; icon: LucideIcon; l
   Inquiry:     { cls: "is-inquiry",     icon: Clock,        label: "Inquiry" },
   NotInterested: { cls: "is-notinterested", icon: MinusCircle, label: "Not interested" },
 };
-
-/** Days until the yyyy-MM-dd date; negative = already past. Null when unset. */
-function daysUntil(iso: string | null): number | null {
-  if (!iso) return null;
-  return Math.ceil((parseLocalDate(iso).getTime() - Date.now()) / 86_400_000);
-}
 
 function toInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -317,7 +311,7 @@ export default function ParticipantProfile({ id }: { id: string }) {
     if (days !== null && days < 0)
       return <span className="ss-date-expired"><AlertTriangle />Expired {label}</span>;
     if (days !== null && days <= 31)
-      return <span className="ss-date-expiring"><AlertTriangle />{label} · in {days} day{days === 1 ? "" : "s"}</span>;
+      return <span className="ss-date-expiring"><AlertTriangle />{label} · {inDays(days)}</span>;
     return label;
   };
 
@@ -492,7 +486,7 @@ export default function ParticipantProfile({ id }: { id: string }) {
                   <div style={{ fontSize: 14, color: "var(--fg)", display: "flex", alignItems: "center", gap: 6 }}>
                     <CalendarDays style={{ width: 14, height: 14, color: "var(--fg-tertiary)" }} />
                     {reportDue.daysUntil <= 31 ? (
-                      <span className="ss-date-expiring"><AlertTriangle />{reportDue.label} · {fmtDate(reportDue.due)} · in {reportDue.daysUntil} day{reportDue.daysUntil === 1 ? "" : "s"}</span>
+                      <span className="ss-date-expiring"><AlertTriangle />{reportDue.label} · {fmtDate(reportDue.due)} · {inDays(reportDue.daysUntil)}</span>
                     ) : (
                       <span>{reportDue.label} · {fmtDate(reportDue.due)}</span>
                     )}

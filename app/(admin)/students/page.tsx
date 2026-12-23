@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
-import { parseLocalDate } from "@/lib/format";
+import { daysUntil, parseLocalDate } from "@/lib/format";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { Skeleton } from "../components/Skeleton";
 import BulkActionsBar from "../components/BulkActionsBar";
@@ -143,13 +143,6 @@ function loadView(): ViewState {
   } catch {
     return DEFAULT_VIEW;
   }
-}
-
-/** Days until the yyyy-MM-dd date; negative = already past. Null when unset. */
-function daysUntil(iso: string | null): number | null {
-  if (!iso) return null;
-  const d = parseLocalDate(iso);
-  return Math.ceil((d.getTime() - Date.now()) / 86_400_000);
 }
 
 // ── DTO → local type ──────────────────────────────────────────────────────────

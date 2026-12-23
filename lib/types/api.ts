@@ -11,6 +11,8 @@ export type AttendanceStatus = "Present" | "Absent" | "Unmarked" | "Rescheduled"
 export type TaskStatus = "Upcoming" | "InProgress" | "Done" | "Overdue" | "Blocked" | "Draft";
 /** How an event or task repeats. "None" = a one-off. */
 export type RepeatFrequency = "None" | "Daily" | "Weekly" | "Monthly" | "Yearly";
+/** Monthly only: the same date, the same nth weekday ("3rd Sunday") or the last of that weekday. */
+export type RepeatMonthlyOn = "DayOfMonth" | "NthWeekday" | "LastWeekday";
 /** Which part of a repeating event an edit or delete covers. */
 export type EventEditScope = "all" | "this" | "following";
 /** Job title a task is meant for (not the login role). Teaching staff only — no Admin. */
@@ -190,6 +192,8 @@ export interface EventRosterEntryDto {
   siteName: string | null;
   status: AttendanceStatus;
   canMark: boolean;
+  /** Oldest first. */
+  notes: AttendanceNoteDto[];
 }
 
 export interface EventRosterDto {
@@ -834,6 +838,8 @@ export interface AttendanceNoteDto {
   id: Guid;
   content: string;
   noteType: "observation" | "concern";
+  /** Event notes only: class notes don't record who wrote them yet. */
+  authorName?: string;
 }
 
 export interface UpdateAttendanceDto {
@@ -906,6 +912,14 @@ export interface DashboardDto {
   staff: StaffSummaryDto[];
   programs: ProgramSummaryDto[];
   events: CalendarEventDto[];
+  /** Alerts this person dismissed and that are still hidden. */
+  hiddenAlerts: HiddenAlertDto[];
+}
+
+export interface HiddenAlertDto {
+  alertKey: string;
+  /** yyyy-MM-dd, the last day it stays hidden. */
+  hiddenUntil: string;
 }
 
 // ── Reports ───────────────────────────────────────────────────────────────────
@@ -1041,6 +1055,7 @@ export interface ProjectTaskDto {
   repeatFrequency: RepeatFrequency;
   repeatInterval: number;
   repeatWeekdays: number[];
+  repeatMonthlyOn: RepeatMonthlyOn;
   repeatUntil: string | null;
 }
 export interface TaskCompletionReportDto {
@@ -1090,6 +1105,7 @@ export interface CreateTaskDto {
   repeatFrequency?: RepeatFrequency;
   repeatInterval?: number;
   repeatWeekdays?: number[];
+  repeatMonthlyOn?: RepeatMonthlyOn;
   repeatUntil?: string;
 }
 
@@ -1109,6 +1125,7 @@ export interface UpdateTaskDto {
   repeatFrequency?: RepeatFrequency;
   repeatInterval?: number;
   repeatWeekdays?: number[];
+  repeatMonthlyOn?: RepeatMonthlyOn;
   repeatUntil?: string;
 }
 export interface UpdateProjectDto {
@@ -1185,6 +1202,7 @@ export interface CalendarEventDto {
   repeatInterval: number;
   /** 0 = Sunday … 6 = Saturday; empty = the start's weekday (Weekly only). */
   repeatWeekdays: number[];
+  repeatMonthlyOn: RepeatMonthlyOn;
   repeatUntil: string | null;
   /** The series' first occurrence (= date for one-off events). */
   seriesStart: string;
@@ -1201,6 +1219,7 @@ export interface CreateCalendarEventDto {
   repeatFrequency?: RepeatFrequency;
   repeatInterval?: number;
   repeatWeekdays?: number[];
+  repeatMonthlyOn?: RepeatMonthlyOn;
   /** yyyy-MM-dd, inclusive. */
   repeatUntil?: string;
 }
