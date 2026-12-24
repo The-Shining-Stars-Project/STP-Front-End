@@ -113,6 +113,8 @@ export default function ParticipantProfile({ id }: { id: string }) {
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // Set by the save that made them Former: that is when the exit report is due.
+  const [justLeft, setJustLeft] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -237,6 +239,7 @@ export default function ParticipantProfile({ id }: { id: string }) {
     };
     try {
       const updated = await participantsApi.update(id, dto);
+      setJustLeft(updated.status === "Former" && (justLeft || detail.status !== "Former"));
       setDetail(updated);
       setForm(formFrom(updated));
       setEditing(false);
@@ -357,6 +360,11 @@ export default function ParticipantProfile({ id }: { id: string }) {
                     <Trash2 className="ss-btn-icon" />Delete
                   </button>
                 )}
+                {isAdmin && (
+                  <Link className="ss-btn" href={`/reports?star=${id}${detail.status === "Former" ? "&kind=exit" : ""}`}>
+                    <FileText className="ss-btn-icon" />Make a report
+                  </Link>
+                )}
                 {canManage ? (
                   <button className="ss-btn ss-btn-primary" type="button" onClick={startEdit}>
                     <Pencil className="ss-btn-icon" />Edit profile
@@ -375,6 +383,16 @@ export default function ParticipantProfile({ id }: { id: string }) {
           {error && (
             <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderRadius: "var(--r-md)", background: "var(--danger-fill, #fce8e8)", color: "var(--danger)", fontSize: 13 }}>
               <AlertCircle style={{ width: 15, height: 15, flexShrink: 0 }} />{error}
+            </div>
+          )}
+
+          {justLeft && (
+            <div className="ss-alert is-info" role="status">
+              <FileText />
+              <span className="ss-alert-text">
+                {detail.displayName} is now Former. {isAdmin ? "Save an exit report while the details are fresh." : "Ask an admin to save the exit report."}
+              </span>
+              {isAdmin && <Link className="ss-alert-action" style={{ color: "inherit", textDecoration: "underline" }} href={`/reports?star=${id}&kind=exit`}>Make the exit report</Link>}
             </div>
           )}
 
@@ -476,7 +494,7 @@ export default function ParticipantProfile({ id }: { id: string }) {
               <div>
                 <div className="ss-label" style={{ marginBottom: 6 }}>Attendance</div>
                 <div style={{ fontSize: 14, color: "var(--fg)", display: "flex", alignItems: "center", gap: 6 }}>
-                  <GraduationCap style={{ width: 14, height: 14, color: "var(--fg-tertiary)" }} />{detail.attendancePct}%
+                  <GraduationCap style={{ width: 14, height: 14, color: "var(--fg-tertiary)" }} />{detail.attendanceRatePct === null ? "Nothing marked yet" : `${detail.attendanceRatePct}%`}
                 </div>
               </div>
 
@@ -696,6 +714,9 @@ export default function ParticipantProfile({ id }: { id: string }) {
               </div>
               <p style={{ fontSize: 13, color: "var(--fg-secondary)", lineHeight: 1.5, margin: 0 }}>
                 <strong>{detail.displayName}</strong> will be removed from every list, roster and report. Their attendance and progress history stays on record for auditing.
+              </p>
+              <p style={{ fontSize: 13, color: "var(--fg-secondary)", lineHeight: 1.5, margin: "10px 0 0" }}>
+                A report can&apos;t be made for someone who has been removed. If they are leaving, <Link href={`/reports?star=${id}&kind=exit`} style={{ color: "var(--primary-text)" }}>make the exit report</Link>{" "}first and download a copy. Their Documents can&apos;t be opened afterwards.
               </p>
             </div>
             <div style={{ padding: "var(--space-3) var(--space-4)", borderTop: "0.5px solid var(--border)", display: "flex", gap: 8, justifyContent: "flex-end" }}>

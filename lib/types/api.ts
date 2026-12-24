@@ -315,7 +315,10 @@ export interface ParticipantSummaryDto {
   programName: string;
   programSlug: string;
   programTrack: ProgramTrack;
+  /** 0 when nothing is marked. Show `attendanceRatePct`. */
   attendancePct: number;
+  /** Across every program they are in. Null = nothing marked yet, which is not 0%. */
+  attendanceRatePct: number | null;
   startDate: string;
   hasDocAlerts: boolean;
   birthYear: number | null;
@@ -928,27 +931,171 @@ export interface HiddenAlertDto {
 
 // ── Reports ───────────────────────────────────────────────────────────────────
 
+/** Attendance covers `from` to `to` (both included; null = no limit). Stars, staff and tasks are as of now. */
 export interface ReportsDto {
+  from: string | null;
+  to: string | null;
+  /** The first class the CRM has attendance for, whatever the range. */
+  firstClassOn: string | null;
   totals: ReportTotalsDto;
   programs: ProgramReportDto[];
   staffOnboarding: StaffOnboardingReportDto[];
   attendance: AttendanceSummaryDto;
   starAttendance: StarAttendanceReportDto[];
+  locations: LocationReportDto[];
+  events: EventReportDto[];
+  /** Registers opened before today where nobody was marked. Not counted as classes. */
+  blankRegisters: { programId: Guid; programName: string; date: string }[];
 }
 
-/** Per-star attendance tally — presents, absences, and rate across all marked records. */
+/**
+ * One star's marks in one program's classes. A star in two programs has two rows, so key rows by
+ * star AND program. Show a dash, not 0%, when `present + absent` is 0.
+ */
 export interface StarAttendanceReportDto {
   participantId: Guid;
+  programId: Guid;
   /** The full name, for the CSV. */
   name: string;
   /** What to show on screen: "JJ (Jordan Rivera)", preferred name first. */
   displayName: string;
   programName: string;
   programSlug: string;
-  status: string;
+  programColorHex: string;
+  status: ParticipantStatus;
+  present: number;
+  absent: number;
+  /** Rescheduled or not scheduled: marked, but left out of the rate. */
+  notCounted: number;
+  /** Classes before today where others were marked and this star wasn't. */
+  unmarked: number;
+  /** From the Roster. More than one when the star moved during the range. */
+  locations: string[];
+  presentRatePct: number;
+}
+
+export interface LocationReportDto {
+  programId: Guid;
+  programName: string;
+  programColorHex: string;
+  location: string;
+  /** False for the "No location on the Roster" line. */
+  hasLocation: boolean;
+  stars: number;
   present: number;
   absent: number;
   presentRatePct: number;
+}
+
+/** A production or event. Never added to class attendance. */
+export interface EventReportDto {
+  id: Guid;
+  title: string;
+  category: EventCategory;
+  date: string;
+  venue: string | null;
+  locations: string[];
+  present: number;
+  absent: number;
+}
+
+export interface AbsenceReportDto {
+  participantId: Guid;
+  name: string;
+  displayName: string;
+  status: ParticipantStatus;
+  programId: Guid;
+  programName: string;
+  programColorHex: string;
+  date: string;
+  location: string;
+  notes: string[];
+}
+
+// One star's report (annual, 6-month, leaving, audit). Admin-only.
+
+export interface StarReportDto {
+  participantId: Guid;
+  /** The full name leads here: a report is a record. */
+  name: string;
+  preferredName: string | null;
+  displayName: string;
+  status: ParticipantStatus;
+  startDate: string;
+  dateOfBirth: string | null;
+  /** The last class or event they were present at, whatever the range. */
+  lastPresentOn: string | null;
+  from: string | null;
+  to: string | null;
+  madeOn: string;
+  programs: StarReportProgramDto[];
+  events: StarReportEventDto[];
+  skills: StarReportSkillDto[];
+  months: StarReportMonthDto[];
+  ippSummary: string | null;
+  currentLevel: string | null;
+  artsGoal: string | null;
+}
+
+export interface StarReportProgramDto {
+  programId: Guid;
+  programName: string;
+  programColorHex: string;
+  enrolledNow: boolean;
+  present: number;
+  absent: number;
+  rescheduled: number;
+  notScheduled: number;
+  unmarked: number;
+  presentRatePct: number;
+  /** Null when no class they were at has hours logged. */
+  hoursPresent: number | null;
+  presentWithoutHours: number;
+  /** The first class this program has attendance for, whatever the range and whoever was in it. */
+  firstClassOn: string | null;
+  placements: { term: string; teacher: string | null; group: string | null; location: string; fromTerm: string | null }[];
+  classes: {
+    date: string;
+    timeRange: string | null;
+    hours: number | null;
+    location: string;
+    status: AttendanceStatus;
+    notes: string[];
+  }[];
+}
+
+export interface StarReportEventDto {
+  date: string;
+  title: string;
+  category: EventCategory;
+  venue: string | null;
+  location: string | null;
+  status: AttendanceStatus;
+  notes: string[];
+}
+
+export interface StarReportSkillDto {
+  track: ProgramTrack;
+  areaName: string;
+  skillName: string;
+  months: {
+    monthKey: string;
+    level: ProgressLevel;
+    /** A teacher confirmed it. Otherwise it is worked out from the scores. */
+    confirmed: boolean;
+    scores: { weekNumber: number; score: DataScore }[];
+  }[];
+}
+
+export interface StarReportMonthDto {
+  monthKey: string;
+  /** The teacher's month-end level. Null = none picked. The planning tier is left out: an old Novice may be a default. */
+  level: ProgressLevel | null;
+  monthlyGoal: string | null;
+  howIllSupport: string | null;
+  progressNarrative: string | null;
+  nextMonthUpdate: string | null;
+  notes: { weekNumber: number; kind: GoalBankKind; text: string }[];
 }
 
 export interface ReportTotalsDto {
@@ -957,20 +1104,34 @@ export interface ReportTotalsDto {
   prospective: number;
   attention: number;
   former: number;
+  authPending: number;
+  inquiry: number;
+  notInterested: number;
+  /** Different stars present at least once in the range; a star in two programs counts once. */
+  starsAttended: number;
   programs: number;
   staff: number;
   fullyOnboardedStaff: number;
+  /** The same figure as attendance.presentRatePct. */
   avgAttendancePct: number;
   openTasks: number;
   overdueTasks: number;
 }
 
 export interface ProgramReportDto {
+  id: Guid;
   slug: string;
   name: string;
+  colorHex: string;
+  /** Active stars today, by main program. */
   enrolled: number;
+  /** From this program's own classes. Show a dash when `present + absent` is 0. */
   attendancePct: number;
+  present: number;
+  absent: number;
+  /** Classes with someone marked present or absent. */
   sessions: number;
+  starsAttended: number;
 }
 
 export interface StaffOnboardingReportDto {
@@ -1063,8 +1224,9 @@ export interface ProjectTaskDto {
   repeatUntil: string | null;
 }
 export interface TaskCompletionReportDto {
-  year: number;
-  month: number;
+  /** yyyy-MM-dd, both included; null = no limit. */
+  from: string | null;
+  to: string | null;
   people: TaskCompletionPersonDto[];
   items: TaskCompletionItemDto[];
 }
@@ -1611,7 +1773,10 @@ export type AuditExportKind =
   | "participant-roster"
   | "stars-detail"
   | "staff-onboarding"
-  | "task-completions";
+  | "task-completions"
+  | "absences"
+  | "locations"
+  | "star-report";
 
 /** What the client reports after building a CSV in the browser. */
 export interface RecordExportDto {

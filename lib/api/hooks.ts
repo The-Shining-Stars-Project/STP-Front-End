@@ -29,7 +29,9 @@ export const queryKeys = {
   dashboard: ["dashboard"] as const,
   projects: ["projects"] as const,
   users: ["users"] as const,
-  reports: ["reports"] as const,
+  reports: (from: string | null, to: string | null) => ["reports", from, to] as const,
+  absences: (from: string | null, to: string | null) => ["reports", "absences", from, to] as const,
+  starReport: (id: string, from: string | null, to: string | null) => ["reports", "star", id, from, to] as const,
   calendarEvents: (month: number, year: number) => ["calendar-events", month, year] as const,
   scripts: ["scripts"] as const,
   objectiveAreas: ["taxonomy", "objective-areas"] as const,
@@ -68,8 +70,23 @@ export const useProjects = (refetchOnMount: true | "always" = true) =>
 export const useUsers = (enabled = true) =>
   useQuery({ queryKey: queryKeys.users, queryFn: () => authApi.listUsers(), enabled });
 
-export const useReports = () =>
-  useQuery({ queryKey: queryKeys.reports, queryFn: () => reportsApi.get() });
+/** Keeps the last figures on screen while new dates load; dim them with `isPlaceholderData`. */
+export const useReports = (from: string | null, to: string | null) =>
+  useQuery({ queryKey: queryKeys.reports(from, to), queryFn: () => reportsApi.get(from, to), placeholderData: keepPreviousData });
+
+export const useAbsences = (from: string | null, to: string | null) =>
+  useQuery({ queryKey: queryKeys.absences(from, to), queryFn: () => reportsApi.getAbsences(from, to), placeholderData: keepPreviousData });
+
+/**
+ * Never keeps the last star's report on screen: it would sit under the new star's name. Never reused
+ * either: people fix a mark in another tab and come back, and what is saved has to include it.
+ * Off while its tab is hidden: every load is an audited look at that star. Turned back on, it loads again.
+ */
+export const useStarReport = (id: string | null, from: string | null, to: string | null, showing: boolean) =>
+  useQuery({
+    queryKey: queryKeys.starReport(id ?? "", from, to), queryFn: () => reportsApi.getStar(id!, from, to), enabled: id !== null && showing,
+    gcTime: 0, staleTime: 0, refetchOnWindowFocus: "always",
+  });
 
 export const useCalendarEvents = (month: number, year: number) =>
   useQuery({

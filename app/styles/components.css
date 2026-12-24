@@ -295,6 +295,8 @@
 /* ============================================================
    7. PROGRESS BARS
    ============================================================ */
+/* Block, because some bars are spans, and a span ignores its width. */
+.ss-progress, .ss-progress-fill { display: block; }
 .ss-progress {
   width: 100%;
   height: var(--bar-h);

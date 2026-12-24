@@ -98,12 +98,15 @@ export default function BulkActionsBar({
   coordinators,
   isAdmin,
   onClear,
+  onMadeFormer,
 }: {
   ids: string[];
   programs: ProgramSummaryDto[];
   coordinators: string[];
   isAdmin: boolean;
   onClear: () => void;
+  /** These stars were just set to Former. This bar is gone by then, so the page says what comes next. */
+  onMadeFormer: (ids: string[]) => void;
 }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -134,7 +137,10 @@ export default function BulkActionsBar({
     return true;
   }
 
-  const setStatus = (status: ParticipantStatus) => run((id) => participantsApi.update(id, { status }));
+  async function setStatus(status: ParticipantStatus) {
+    const ok = await run((id) => participantsApi.update(id, { status }));
+    if (ok && status === "Former") onMadeFormer(ids);
+  }
   const setProgram = (programId: string) => run((id) => participantsApi.update(id, { programId }));
 
   async function applyCoordinator() {
@@ -247,7 +253,10 @@ export default function BulkActionsBar({
           }
         >
           <p style={{ fontSize: 13, color: "var(--fg-secondary)", lineHeight: 1.6 }}>
-            This permanently removes {noun}{" "}and their records. This can&apos;t be undone.
+            This removes {noun} from every list, roster and report. Their attendance and progress history stays on record for auditing.
+          </p>
+          <p style={{ fontSize: 13, color: "var(--fg-secondary)", lineHeight: 1.6, marginTop: 10 }}>
+            A report can&apos;t be made for someone who has been removed. If they are leaving, make their exit reports in Reports first and download a copy of each. Their Documents can&apos;t be opened afterwards.
           </p>
         </Modal>
       )}

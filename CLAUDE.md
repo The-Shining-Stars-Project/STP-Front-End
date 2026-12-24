@@ -118,6 +118,24 @@ route protection lives in `proxy.ts`, not `middleware.ts`.
   (`isTeachingRole`: Teacher, Teacher Assistant), so admins and coordinators don't "populate in
   data". The picker puts the row's program first and warns when someone outside it is picked.
 
+## Reports
+
+- Use `DateRangePicker` and `lib/dateRange` for any report dates, and `lib/csv` for any CSV (it stops a
+  typed `=` from running as a formula in Excel). Record a download with `recordExport`.
+- `buildReport` (`lib/starReport.ts`) makes the star report as plain blocks; the preview and the PDF both
+  draw those, so change the content there and never in only one of them.
+- The PDF is made in the browser. `pdfmake` is a **devDependency on purpose**: it is bundled at build and
+  loaded only when someone makes a PDF, so it never goes on the server. Keep importing it lazily.
+- A saved report's document name is its title, dates included, and that is how a second save knows it is
+  the same report. Changing the wording of a title makes duplicates.
+- Notes, the IPP summary and date of birth are off until ticked. Keep any new personal detail that way.
+- The PDF font has no arrows, ticks, emoji or non-Latin/Cyrillic/Greek letters. `printable` in
+  `lib/starReport.ts` swaps them for the preview and the PDF alike; what it can't swap shows as "?" in both.
+- "Not in this report" is built from the unticked boxes, so an unticked section's details must not print
+  anywhere else (locations once stayed in the class table).
+- A 6-month report saved for a whole list uses each star's own dates, not the dates of the star on screen.
+- A missing attendance rate is null and shows as a dash, never 0% (`attendanceRatePct`).
+
 ## Repeat (events and tasks)
 
 - The API returns a repeating event once per occurrence: `date` is the occurrence, `id` the series,

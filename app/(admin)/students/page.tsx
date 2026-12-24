@@ -8,6 +8,7 @@ import { Skeleton } from "../components/Skeleton";
 import BulkActionsBar from "../components/BulkActionsBar";
 import {
   UserPlus,
+  FileText,
   Download,
   AlertTriangle,
   AlertCircle,
@@ -75,7 +76,8 @@ type Student = {
   progName: string;
   status: Status;
   alerts: AlertKind[];
-  att: number;
+  /** Null = nothing marked yet, which is not 0%. */
+  att: number | null;
   sc: string;
   start: string;
   startRaw: string;
@@ -161,7 +163,7 @@ function dtoToStudent(dto: ParticipantSummaryDto): Student {
     progName: dto.programName,
     status: dto.status.toLowerCase() as Status,
     alerts: buildAlerts(dto),
-    att: dto.attendancePct,
+    att: dto.attendanceRatePct,
     sc: dto.serviceCoordinator ?? "—",
     start: startLabel,
     startRaw: dto.startDate,
@@ -199,7 +201,7 @@ function exportCsv(rows: Student[]): number {
   const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const header = ["Name", "Preferred name", "DOB", "Birth year", "Program", "Also enrolled in", "Status", "Alerts", "Attendance %", "Service coordinator", "Started", "Guardian", "Guardian phone", "Guardian email", "Emergency contacts", "Referral source", "T-shirt size", "POS expiry", "IPP expiry", "Allergies (* = anaphylactic)"];
   const lines = rows.map((s) =>
-    [s.nm, s.preferred, s.dob, s.birthYear, s.progName, s.secondaryProgName, STATUS_BADGE[s.status]?.label ?? s.status, s.alerts.join("; ") || "none", s.att, s.sc, s.startRaw, s.guardianName, s.guardianPhone, s.guardianEmail, s.emergencyContacts, s.referralSource, s.tShirtSize, s.authExpiry, s.ippExpiry, s.allergies]
+    [s.nm, s.preferred, s.dob, s.birthYear, s.progName, s.secondaryProgName, STATUS_BADGE[s.status]?.label ?? s.status, s.alerts.join("; ") || "none", s.att ?? "", s.sc, s.startRaw, s.guardianName, s.guardianPhone, s.guardianEmail, s.emergencyContacts, s.referralSource, s.tShirtSize, s.authExpiry, s.ippExpiry, s.allergies]
       .map(esc)
       .join(",")
   );
@@ -229,6 +231,9 @@ export default function StudentsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [auditWarning, setAuditWarning] = useState<string | null>(null);
+  const [madeFormer, setMadeFormer] = useState<string[]>([]);
+  // Read from the list, so someone set back to Active, or removed, drops out of the message.
+  const nowFormer = data.filter((d) => madeFormer.includes(d.id) && d.status === "former");
   /** "Added X as Prospective — View profile", after a create from this page. */
   const [created, setCreated] = useState<{ id: string; name: string; statusLabel: string } | null>(null);
 
@@ -288,7 +293,7 @@ export default function StudentsPage() {
     });
     const dir = sortDir === "asc" ? 1 : -1;
     rows.sort((a, b) => {
-      if (sortKey === "att") return (a.att - b.att) * dir;
+      if (sortKey === "att") return a.att === null || b.att === null ? Number(a.att === null) - Number(b.att === null) : (a.att - b.att) * dir;
       if (sortKey === "start") return a.startRaw.localeCompare(b.startRaw) * dir;
       return a.display.localeCompare(b.display) * dir;
     });
@@ -594,7 +599,21 @@ export default function StudentsPage() {
             coordinators={coordinators}
             isAdmin={isAdmin}
             onClear={() => setSelected(new Set())}
+            onMadeFormer={(ids) => setMadeFormer((before) => [...new Set([...before, ...ids])])}
           />
+        )}
+        {nowFormer.length > 0 && (
+          <div className="ss-alert is-info" role="status">
+            <FileText />
+            <span className="ss-alert-text">
+              {nowFormer.length === 1 ? "1 star is" : `${nowFormer.length} stars are`} now Former.{" "}
+              {isAdmin ? `Save an exit report ${nowFormer.length === 1 ? "" : "for each "}while the details are fresh (opens in a new tab): ` : "Ask an admin to save their exit reports."}
+              {isAdmin && nowFormer.map((d, i) => (
+                <span key={d.id}>{i > 0 && ", "}<Link href={`/reports?star=${d.id}&kind=exit`} target="_blank" rel="noopener" style={{ color: "inherit", textDecoration: "underline" }}>{d.display}</Link></span>
+              ))}
+            </span>
+            <button className="ss-alert-action rpt-dismiss" type="button" onClick={() => setMadeFormer([])}>Dismiss</button>
+          </div>
         )}
 
         {/* data table */}
@@ -725,7 +744,7 @@ export default function StudentsPage() {
                         )}
                       </td>
                       <td>
-                        {d.att > 0 ? (
+                        {d.att !== null ? (
                           <span className="att-mini">
                             <span className="ss-progress">
                               <span className="ss-progress-fill" style={{ width: `${d.att}%`, background: tint.accent }} />

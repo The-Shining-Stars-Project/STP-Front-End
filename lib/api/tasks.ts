@@ -1,4 +1,5 @@
 import { api } from "./client";
+import { rangeQuery } from "../dateRange";
 import type {
   ProjectDto,
   ProjectTaskDto,
@@ -27,7 +28,7 @@ export const tasksApi = {
   deleteTask:    (taskId: string)            => api.delete<void>(`/api/tasks/${taskId}`),
   /** Grab bag: assign an open role task to yourself. 409 if someone else already took it. */
   takeTask:      (taskId: string)            => api.post<ProjectTaskDto>(`/api/tasks/${taskId}/take`, {}),
-  /** Completed-by report for an org-local month. ManagementWrite. */
-  getCompletions: (year: number, month: number) =>
-    api.get<TaskCompletionReportDto>(`/api/tasks/completions?year=${year}&month=${month}`),
+  /** Completed-by report for a range of org-local dates; no dates = since the beginning. Open to all staff. */
+  getCompletions: (from: string | null, to: string | null) =>
+    api.get<TaskCompletionReportDto>(`/api/tasks/completions${rangeQuery(from, to)}`),
 };
