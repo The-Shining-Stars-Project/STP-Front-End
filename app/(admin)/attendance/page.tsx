@@ -19,11 +19,13 @@ import type {
 } from "@/lib/types/api";
 import {
   SessionCard,
+  NoClassList,
   AdHocStarter,
   RosterView,
   NoteModal,
   mergeNotes,
   type Filter,
+  notExpected,
   todayStr,
   prettyDate,
 } from "./_components";
@@ -128,15 +130,16 @@ export default function AttendancePage() {
   }
 
   // Re-reads the open roster (GET — never creates). Throws so each caller decides what to show.
-  // notesOnly takes just the notes and keeps local statuses, so a mark that is still saving
-  // can't flip back to the server's older value.
-  const refreshSelected = useCallback(async (notesOnly = false) => {
+  // "notes" takes just the notes and keeps local statuses, so a mark that is still saving
+  // can't flip back to the server's older value. "submit" is a POST, which also turns an automatic
+  // Not scheduled into a blank when the star's days have changed since.
+  const refreshSelected = useCallback(async (reason: "marks" | "notes" | "submit" = "marks") => {
     if (!selected) return null;
-    const roster = await attendanceApi.getProgramSession(selected.programId, date);
+    const roster = await (reason === "submit" ? attendanceApi.recheckBeforeSubmit : attendanceApi.getProgramSession)(selected.programId, date);
     setSelected((s) => {
       // A late response must not reopen a roster the user has since left.
       if (!s || s.sessionId !== roster.sessionId) return s;
-      if (notesOnly) {
+      if (reason === "notes") {
         const serverNotes = new Map(roster.entries.map((e) => [e.recordId, e.notes]));
         return {
           ...s,
@@ -195,7 +198,7 @@ export default function AttendancePage() {
     // show here (client, Oct 2026). Refetch whenever the note box opens.
     const seq = ++noteRefreshSeq.current;
     setRefreshingNotes(true);
-    refreshSelected(true)
+    refreshSelected("notes")
       .catch((e: unknown) => {
         if (seq === noteRefreshSeq.current)
           setNoteError(describeApiError(e, "Couldn't check for newer notes. Showing the notes from when this session was opened."));
@@ -235,7 +238,7 @@ export default function AttendancePage() {
       // Read the roster again first: a coordinator may have cleared a mark from another device since
       // this page loaded, and submitting would lock that star in with no mark.
       await Promise.all(savingMarks.current);
-      const blank = (await refreshSelected())?.entries.filter((e) => e.status === "Unmarked") ?? [];
+      const blank = (await refreshSelected("submit"))?.entries.filter((e) => e.status === "Unmarked") ?? [];
       if (blank.length > 0) {
         setError(`Not submitted: ${blank.map((e) => e.displayName).join(", ")} ${blank.length === 1 ? "has" : "have"} no mark. Mark ${blank.length === 1 ? "that star" : "those stars"}, then submit.`);
         return;
@@ -277,12 +280,15 @@ export default function AttendancePage() {
 
   // ── derived ───────────────────────────────────────────────────────────────
   const entries = selected?.entries ?? [];
-  const total = entries.length;
+  // Stars whose day it isn't are left out of the counts, like on the class card. One who comes anyway
+  // gets a mark and counts.
+  const expected = entries.filter((e) => !notExpected(e));
+  const total = expected.length;
   const present = entries.filter((e) => e.status === "Present").length;
   const absent = entries.filter((e) => e.status === "Absent").length;
   const rescheduled = entries.filter((e) => e.status === "Rescheduled").length;
-  const notScheduled = entries.filter((e) => e.status === "NotScheduled").length;
-  const marked = entries.filter((e) => e.status !== "Unmarked").length;
+  const notScheduled = expected.filter((e) => e.status === "NotScheduled").length;
+  const marked = expected.filter((e) => e.status !== "Unmarked").length;
   const locked = selected?.status === "submitted";
 
   const visibleEntries = useMemo(
@@ -305,6 +311,9 @@ export default function AttendancePage() {
   const noteEntry = noteFor ? entries.find((e) => e.recordId === noteFor) ?? null : null;
 
   // programs available for an ad-hoc session (those not already shown as cards today)
+  // A closed day is only a line under the cards, until somebody takes attendance on it anyway.
+  const noClass = cards.filter((c) => c.closedReason && c.status === "not-started");
+  const classCards = cards.filter((c) => !noClass.includes(c));
   const cardProgramIds = useMemo(() => new Set(cards.map((c) => c.programId)), [cards]);
   const adhocOptions = useMemo(
     () => programs.filter((p) => !cardProgramIds.has(p.id)),
@@ -408,7 +417,7 @@ export default function AttendancePage() {
                   {isAdmin ? "Sessions" : "Your sessions"} for this day
                 </h3>
                 <span className="ss-meta">
-                  {loadingRoster ? "Opening…" : `${cards.length} session${cards.length !== 1 ? "s" : ""}`}
+                  {loadingRoster ? "Opening…" : `${classCards.length} session${classCards.length !== 1 ? "s" : ""}`}
                 </span>
               </div>
 
@@ -430,7 +439,7 @@ export default function AttendancePage() {
                 />
               ) : (
                 <>
-                  {cards.length > 0 ? (
+                  {classCards.length > 0 ? (
                     <div
                       style={{
                         display: "grid",
@@ -438,16 +447,20 @@ export default function AttendancePage() {
                         gap: "var(--space-4)",
                       }}
                     >
-                      {cards.map((c) => (
+                      {classCards.map((c) => (
                         <SessionCard key={c.programId} card={c} onOpen={() => openSession(c.programId)} />
                       ))}
                     </div>
-                  ) : (
+                  ) : noClass.length > 0 ? null : (
                     <EmptyState
                       icon={CalendarDays}
                       title="No sessions scheduled"
                       description="No programs meet on this day. Pick another date, or start an ad-hoc session below."
                     />
+                  )}
+
+                  {noClass.length > 0 && (
+                    <NoClassList cards={noClass} spaced={classCards.length > 0} busy={loadingRoster} onOpen={openSession} />
                   )}
 
                   {/* ad-hoc */}

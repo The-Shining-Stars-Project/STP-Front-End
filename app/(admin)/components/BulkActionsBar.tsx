@@ -2,9 +2,13 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Tag, ArrowRightLeft, UserCog, Trash2, X, AlertCircle } from "lucide-react";
+import { ChevronDown, Tag, ArrowRightLeft, CalendarDays, UserCog, Trash2, X, AlertCircle } from "lucide-react";
 import { participantsApi } from "@/lib/api/participants";
-import { queryKeys } from "@/lib/api/hooks";
+import { queryKeys, useMyPrograms } from "@/lib/api/hooks";
+import { daysToApi } from "@/lib/classDays";
+import { useDialogFocus } from "@/lib/useDialogFocus";
+import ClassDaysPicker from "./ClassDaysPicker";
+import ProgramPills from "./ProgramPills";
 import { useEscapeKey } from "@/lib/useEscapeKey";
 import type { ProgramSummaryDto, ParticipantStatus } from "@/lib/types/api";
 
@@ -70,14 +74,15 @@ function Dropdown({
 
 function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer: ReactNode }) {
   useEscapeKey(onClose, true);
+  const panel = useDialogFocus<HTMLDivElement>();
   return (
     <div
       style={{ position: "fixed", inset: 0, background: "rgba(43,42,38,.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 200, padding: "var(--space-4)" }}
     >
-      <div style={{ background: "var(--surface)", borderRadius: "var(--r-lg)", width: "min(440px, 100%)", border: "0.5px solid var(--border-hover)" }}>
+      <div ref={panel} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} style={{ background: "var(--surface)", borderRadius: "var(--r-lg)", width: "min(440px, 100%)", border: "0.5px solid var(--border-hover)" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "var(--space-4)", borderBottom: "0.5px solid var(--border)" }}>
           <h3 style={{ fontSize: 15, fontWeight: 500, margin: 0 }}>{title}</h3>
-          <button type="button" onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--fg-tertiary)", padding: 4 }}>
+          <button type="button" aria-label="Close" onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--fg-tertiary)", padding: 4 }}>
             <X style={{ width: 16, height: 16 }} />
           </button>
         </div>
@@ -94,16 +99,22 @@ function Modal({ title, onClose, children, footer }: { title: string; onClose: (
 
 export default function BulkActionsBar({
   ids,
+  programsOf,
   programs,
   coordinators,
   isAdmin,
+  canManage,
   onClear,
   onMadeFormer,
 }: {
   ids: string[];
+  /** The one or two programs a star is in. */
+  programsOf: (id: string) => string[];
   programs: ProgramSummaryDto[];
   coordinators: string[];
   isAdmin: boolean;
+  /** Teachers select stars to export them; every change here needs a coordinator or admin. */
+  canManage: boolean;
   onClear: () => void;
   /** These stars were just set to Former. This bar is gone by then, so the page says what comes next. */
   onMadeFormer: (ids: string[]) => void;
@@ -114,15 +125,23 @@ export default function BulkActionsBar({
   const [coordOpen, setCoordOpen] = useState(false);
   const [coordValue, setCoordValue] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
+  // Class days: only for programs the person is on (the API refuses the others), with a selected star in them.
+  const dayPrograms = (useMyPrograms().data ?? []).filter((p) => ids.some((id) => programsOf(id).includes(p.id)));
+  const [daysOpen, setDaysOpen] = useState(false);
+  const [daysFor, setDaysFor] = useState<string | null>(null);
+  /** Null until picked, so one quick tap can't set everyone to every class day. */
+  const [days, setDays] = useState<string[] | null>(null);
+  const daysProgram = dayPrograms.find((p) => p.id === daysFor) ?? (dayPrograms.length === 1 ? dayPrograms[0] : null);
+  const daysIds = daysProgram ? ids.filter((id) => programsOf(id).includes(daysProgram.id)) : [];
 
   const n = ids.length;
   const noun = `${n} star${n === 1 ? "" : "s"}`;
 
-  /** Run `fn` for every selected id; refresh caches; report partial failures. */
-  async function run(fn: (id: string) => Promise<unknown>): Promise<boolean> {
+  /** Run `fn` for every selected id (or just `on`); refresh caches; report partial failures. */
+  async function run(fn: (id: string) => Promise<unknown>, on: string[] = ids): Promise<boolean> {
     setBusy(true);
     setErr(null);
-    const results = await Promise.allSettled(ids.map(fn));
+    const results = await Promise.allSettled(on.map(fn));
     // Reflect whatever actually landed, even on partial failure (#34).
     await qc.invalidateQueries({ queryKey: queryKeys.participants });
     qc.invalidateQueries({ queryKey: queryKeys.dashboard });
@@ -130,7 +149,7 @@ export default function BulkActionsBar({
     setBusy(false);
     const failed = results.filter((r) => r.status === "rejected").length;
     if (failed) {
-      setErr(`${failed} of ${noun} couldn't be updated — try again.`);
+      setErr(`${failed} of ${on.length} star${on.length === 1 ? "" : "s"} couldn't be updated. Try again.`);
       return false;
     }
     onClear();
@@ -150,6 +169,14 @@ export default function BulkActionsBar({
     if (ok) { setCoordOpen(false); setCoordValue(""); }
   }
 
+  async function applyDays() {
+    if (!daysProgram || !days) return;
+    const programDays = [{ programId: daysProgram.id, days: daysToApi(days) }];
+    // Closed either way: a failure shows in the bar, and the stars stay selected to try again.
+    await run((id) => participantsApi.update(id, { programDays }), daysIds);
+    setDaysOpen(false);
+  }
+
   async function confirmDelete() {
     const ok = await run((id) => participantsApi.remove(id));
     if (ok) setDeleteOpen(false);
@@ -159,6 +186,7 @@ export default function BulkActionsBar({
     <div className="bulk-bar">
       <span className="count">{noun} selected</span>
 
+      {canManage && <>
       <Dropdown label="Change status" icon={<Tag style={{ width: 14, height: 14 }} />} disabled={busy}>
         {(close) =>
           STATUSES.map((s) => (
@@ -184,6 +212,14 @@ export default function BulkActionsBar({
         <UserCog className="ss-btn-icon" />
         Assign coordinator
       </button>
+
+      {dayPrograms.length > 0 && (
+        <button type="button" className="ss-btn" disabled={busy} onClick={() => { setDaysFor(null); setDays(null); setDaysOpen(true); }}>
+          <CalendarDays className="ss-btn-icon" />
+          Set class days
+        </button>
+      )}
+      </>}
 
       {isAdmin && (
         <button type="button" className="ss-btn" disabled={busy} onClick={() => setDeleteOpen(true)} style={{ color: "var(--danger-text)" }}>
@@ -234,6 +270,41 @@ export default function BulkActionsBar({
               ))}
             </div>
           )}
+        </Modal>
+      )}
+
+      {/* Class days */}
+      {daysOpen && (
+        <Modal
+          title={`Set class days for ${noun}`}
+          onClose={() => { if (!busy) setDaysOpen(false); }}
+          footer={
+            <>
+              <button className="ss-btn" type="button" onClick={() => setDaysOpen(false)} disabled={busy}>Cancel</button>
+              <button className="ss-btn ss-btn-primary" type="button" onClick={applyDays} disabled={busy || !days}>
+                {busy ? "Saving…" : daysProgram ? `Set days for ${daysIds.length} star${daysIds.length === 1 ? "" : "s"}` : "Set days"}
+              </button>
+            </>
+          }
+        >
+          <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)" }}>
+            {dayPrograms.length > 1 && (
+              <div>
+                <div className="ss-label" style={{ marginBottom: 6 }}>Program</div>
+                <ProgramPills programs={dayPrograms} value={daysProgram?.id ?? null} onChange={(id) => { setDaysFor(id); setDays(null); }} />
+              </div>
+            )}
+            {daysProgram && (
+              <div>
+                <div className="ss-label" style={{ marginBottom: 6 }}>Days they come to {daysProgram.name}</div>
+                <ClassDaysPicker program={daysProgram} value={days} onChange={setDays} />
+              </div>
+            )}
+            <p style={{ margin: 0, fontSize: 13, color: "var(--fg-secondary)", lineHeight: 1.6 }}>
+              {daysProgram && daysIds.length < n && `${n - daysIds.length} selected star${n - daysIds.length === 1 ? " isn't" : "s aren't"} in ${daysProgram.name} and won't change. `}
+              From today on, attendance starts them as Not scheduled on the other days. This replaces any days they have now.
+            </p>
+          </div>
         </Modal>
       )}
 

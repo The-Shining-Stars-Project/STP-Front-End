@@ -187,6 +187,9 @@ export function buildReport(r: StarReportDto, o: ReportOptions): ReportDoc {
   const monthly = [has("skills") && "skill levels and scores", has("goals") && "goals, summaries and weekly notes"].filter(Boolean).join(", ");
   if (monthly) blocks.push({ kind: "text", text: `${monthly[0].toUpperCase()}${monthly.slice(1)} cover whole months.` });
   if (has("classes")) blocks.push({ kind: "text", text: "A class where nobody was marked present or absent is not listed." });
+  if (has("classes") && r.programs.some((p) => p.notScheduled > 0)) {
+    blocks.push({ kind: "text", text: `Not scheduled classes, such as days the star doesn't come, are in the totals but not in the list of classes${has("notes") ? ", unless they have a note" : ""}.` });
+  }
   if (has("roster")) blocks.push({ kind: "text", text: "Locations come from the Roster for that quarter, or the last quarter that named one." });
   blocks.push({ kind: "text", text: `Not in this report: ${[...out, "the allergies and medical fields on the profile", "contacts and guardians", "billing"].join(", ")}.` });
 
@@ -200,7 +203,7 @@ function programBlocks(r: StarReportDto, p: StarReportProgramDto, has: (s: Repor
   if (p.firstClassOn && (!r.from || p.firstClassOn > r.from) && r.startDate < p.firstClassOn) {
     blocks.push({ kind: "text", text: `Attendance in the CRM begins ${fullDate(p.firstClassOn)} for this program. Earlier classes are not in this report.` });
   }
-  if (p.classes.length === 0) {
+  if (p.classes.length === 0 && p.notScheduled === 0) {
     blocks.push({ kind: "text", text: "No classes marked in these dates.", muted: true });
   } else {
     const rows: [string, string][] = [
@@ -216,13 +219,15 @@ function programBlocks(r: StarReportDto, p: StarReportProgramDto, has: (s: Repor
     if (absences.length) rows.push(["Absent on", absences.join("; ")]);
     blocks.push({ kind: "facts", rows });
 
-    const months = [...new Set(p.classes.map((c) => c.date.slice(0, 7)))];
+    // The API sends a Not scheduled day only when it has a note, so counting them by month would be wrong.
+    const expected = p.classes.filter((c) => c.status !== "NotScheduled");
+    const months = [...new Set(expected.map((c) => c.date.slice(0, 7)))];
     if (months.length > 1) {
       blocks.push({ kind: "heading", text: "By month" });
       blocks.push({
-        kind: "table", wide: [0, 1, 2, 3, 4], head: ["Month", "Present", "Absent", "Rate", "Left out of the rate"],
+        kind: "table", wide: [0, 1, 2, 3, 4], head: ["Month", "Present", "Absent", "Rate", "Rescheduled or not marked"],
         rows: months.map((m) => {
-          const mine = p.classes.filter((c) => c.date.startsWith(m));
+          const mine = expected.filter((c) => c.date.startsWith(m));
           const present = mine.filter((c) => c.status === "Present").length;
           const absent = mine.filter((c) => c.status === "Absent").length;
           return [monthName(m), String(present), String(absent), rate(present, absent), String(mine.length - present - absent)];
@@ -241,17 +246,18 @@ function programBlocks(r: StarReportDto, p: StarReportProgramDto, has: (s: Repor
     });
   }
 
-  if (has("classes") && p.classes.length) {
+  const listed = p.classes.filter((c) => c.status !== "NotScheduled" || has("notes"));
+  if (has("classes") && listed.length) {
     // Hours and times are only typed for some programs: an empty column reads as missing data.
-    const hours = p.classes.some((c) => c.hours !== null);
-    const times = p.classes.some((c) => c.timeRange);
+    const hours = listed.some((c) => c.hours !== null);
+    const times = listed.some((c) => c.timeRange);
     blocks.push({ kind: "heading", text: "Every class" });
     // Left out with the rest of the locations, or a copy would show what "Not in this report" says it doesn't.
     const rooms = has("roster");
     const head = ["Date", ...(times ? ["Time"] : []), ...(hours ? ["Class hours"] : []), ...(rooms ? ["Location"] : []), "Mark", ...(has("notes") ? ["Notes"] : [])];
     blocks.push({
       kind: "table", head, wide: [head.indexOf(rooms ? "Location" : "Mark"), ...(has("notes") ? [head.length - 1] : [])],
-      rows: p.classes.map((c) => [
+      rows: listed.map((c) => [
         fullDate(c.date), ...(times ? [c.timeRange ?? "—"] : []), ...(hours ? [c.hours === null ? "—" : String(c.hours)] : []),
         ...(rooms ? [c.location] : []), c.status === "Unmarked" ? "Not marked" : attendanceLabel(c.status), ...(has("notes") ? [c.notes.join("\n")] : []),
       ]),

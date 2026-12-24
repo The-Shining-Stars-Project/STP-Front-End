@@ -1,19 +1,22 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { Plus, ChevronLeft, ChevronRight, MapPin, Clock, X, Pencil, Trash2, Check, Loader2, Info, AlertCircle, ListChecks, CalendarRange, ExternalLink, Repeat } from "lucide-react";
+import { Plus, ChevronLeft, ChevronRight, MapPin, Clock, X, Pencil, Trash2, Check, Loader2, Info, AlertCircle, ListChecks, CalendarRange, ExternalLink, Repeat, CalendarOff } from "lucide-react";
 import { parseLocalDate, localDateKey } from "@/lib/format";
 import { linkify } from "@/lib/linkify";
 import { calendarApi } from "@/lib/api/calendar";
+import { closedDaysApi } from "@/lib/api/closedDays";
 import { yearCalendarApi } from "@/lib/api/yearCalendar";
 import { ApiError, describeApiError } from "@/lib/api/client";
-import { usePrograms, useReferenceLists, useProjects } from "@/lib/api/hooks";
+import { queryKeys, usePrograms, useReferenceLists, useProjects } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { programPillStyle, programTint } from "@/lib/programColor";
-import type { CalendarEventDto, ProgramSummaryDto, CreateCalendarEventDto, SiteDto, ProjectTaskDto, ResolvedKeyArtsDateDto, CalendarThemeDto, EventEditScope } from "@/lib/types/api";
+import type { CalendarEventDto, ProgramSummaryDto, CreateCalendarEventDto, SiteDto, ProjectTaskDto, ResolvedKeyArtsDateDto, CalendarThemeDto, EventEditScope, ClosedDayDto } from "@/lib/types/api";
 import ProgramPills from "../components/ProgramPills";
 import RepeatPicker from "../components/RepeatPicker";
+import { ClosedDayModal, closedDates, closedLabel, closedSavedText } from "./_closed-days";
 import { useEscapeKey } from "@/lib/useEscapeKey";
 import { NO_REPEAT, repeatFromDto, repeatProblem, repeatSummary, repeatToDto, type RepeatForm } from "@/lib/repeat";
 
@@ -416,6 +419,21 @@ export default function CalendarPage() {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<CalendarEventDto | null>(null);
+  const [closedDays, setClosedDays] = useState<ClosedDayDto[]>([]);
+  const [closedError, setClosedError] = useState<string | null>(null);
+  /** The closed-day form: "new", or the one being edited. */
+  const [closedForm, setClosedForm] = useState<"new" | ClosedDayDto | null>(null);
+  /** After saving a closed day. `held` when a class on it was already marked. */
+  const [closedNote, setClosedNote] = useState<{ text: string; held: boolean } | null>(null);
+  const queryClient = useQueryClient();
+  function closedDaysChanged(note: { text: string; held: boolean } | null) {
+    setClosedNote(note);
+    setClosedForm(null);
+    setReloadTick((t) => t + 1);
+    // Both leave closed days out: the "never marked" list, and a program's next class.
+    void queryClient.invalidateQueries({ queryKey: ["reports"] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.programs });
+  }
   // Admin pages render client-side only (AuthGuard), so reading storage in the initializer is safe.
   const [hiddenPrograms, setHiddenPrograms] = useState<Set<string>>(loadHiddenPrograms);
   const [layers, setLayers] = useState<Layers>(loadLayers);
@@ -491,6 +509,25 @@ export default function CalendarPage() {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [monthsKey, reloadTick]);
+
+  // Closed days for the same months. They are not events: no program filter hides them, because a closed
+  // day changes what Attendance asks for.
+  useEffect(() => {
+    let active = true;
+    const months = monthsKey.split(",").map((k) => k.split("-").map(Number));
+    const [firstYear, firstMonth] = months[0];
+    const [lastYear, lastMonth] = months[months.length - 1];
+    closedDaysApi.getBetween(isoOf(firstYear, firstMonth, 1), isoOf(lastYear, lastMonth, new Date(lastYear, lastMonth, 0).getDate()))
+      .then((rows) => { if (active) { setClosedDays(rows); setClosedError(null); } })
+      .catch((e: unknown) => { if (active) setClosedError(describeApiError(e, "Closed days couldn't be loaded.")); });
+    return () => { active = false; };
+  }, [monthsKey, reloadTick]);
+  const closedOn = (iso: string) => closedDays.filter((c) => c.startDate <= iso && iso <= c.endDate);
+  const closedChip = (c: ClosedDayDto) => (
+    <span key={`c-${c.id}`} className="evt closed" title={`${closedLabel(c)} · ${closedDates(c)}`}>
+      <CalendarOff aria-hidden="true" />{closedLabel(c)}
+    </span>
+  );
 
   const programById = useMemo(() => new Map(programs.map((p) => [p.id, p])), [programs]);
 
@@ -646,6 +683,7 @@ export default function CalendarPage() {
       : (weekHasToday ? todayIso : weekDays[0].iso));
   const detailEvents = detailDate ? (eventsByDate[detailDate] ?? []) : [];
   const detailExtras = detailDate ? (extrasByDate[detailDate] ?? []) : [];
+  const detailClosed = detailDate ? closedOn(detailDate) : [];
 
   const detailLabel = detailDate
     ? parseLocalDate(detailDate).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })
@@ -694,6 +732,10 @@ export default function CalendarPage() {
               <button type="button" className={viewMode === "month" ? "is-active" : ""} onClick={() => switchMode("month")}>Month</button>
               <button type="button" className={viewMode === "week" ? "is-active" : ""} onClick={() => switchMode("week")}>Week</button>
             </div>
+            {canManage && <button className="ss-btn" type="button" onClick={() => setClosedForm("new")}>
+              <CalendarOff className="ss-btn-icon" />
+              Add closed day
+            </button>}
             {canManage && <button className="ss-btn ss-btn-primary" type="button" onClick={() => setAddOpen(true)}>
               <Plus className="ss-btn-icon" />
               Add event
@@ -778,10 +820,18 @@ export default function CalendarPage() {
             </div>
           )}
 
-          {loadError && (
+          {closedNote && (
+            <div className={`ss-alert ${closedNote.held ? "is-warning" : "is-info"}`} role="status" style={{ marginBottom: "var(--space-3)" }}>
+              {closedNote.held ? <AlertCircle aria-hidden="true" /> : <CalendarOff aria-hidden="true" />}
+              <span className="ss-alert-text">{closedNote.text}</span>
+              <button className="ss-alert-action" type="button" style={{ background: "none", border: "none", cursor: "pointer", padding: "0 8px", minHeight: 34, font: "inherit", color: "inherit" }} onClick={() => setClosedNote(null)}>Dismiss</button>
+            </div>
+          )}
+
+          {(loadError || closedError) && (
             <div role="alert" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: "var(--space-3)", padding: "8px 12px", borderRadius: "var(--r-md)", background: "var(--danger-fill, #fce8e8)", color: "var(--danger)", fontSize: 13 }}>
               <AlertCircle style={{ width: 14, height: 14, flexShrink: 0 }} aria-hidden="true" />
-              <span style={{ flex: 1 }}>Events may be missing: {loadError}</span>
+              <span style={{ flex: 1 }}>{loadError && <>Events may be missing: {loadError} </>}{closedError && <>Closed days may be missing: {closedError}</>}</span>
               <button type="button" className="ss-btn" disabled={loading} onClick={() => setReloadTick((t) => t + 1)}>
                 Retry
               </button>
@@ -814,6 +864,7 @@ export default function CalendarPage() {
                       const isSelected = d.iso === selectedDate;
                       const evs = eventsByDate[d.iso] ?? [];
                       const extras = extrasByDate[d.iso] ?? [];
+                      const closed = closedOn(d.iso);
                       return (
                         <div
                           key={d.iso}
@@ -822,13 +873,14 @@ export default function CalendarPage() {
                           onClick={() => setSelectedDate(d.iso === selectedDate ? null : d.iso)}
                         >
                           <span className="dnum">{d.date.getDate()}</span>
+                          {closed.map(closedChip)}
                           {evs.map((e) => (
                             <span key={`${e.id}:${e.date}`} className={evtClass(e)} title={eventTitle(e)} style={{ ...evtStyle(e), whiteSpace: "normal", overflowWrap: "anywhere" }}>
                               {repeatGlyph(e)}{e.timeRange ? `${e.timeRange} · ` : ""}{e.title}
                             </span>
                           ))}
                           {extras.map(extraChip)}
-                          {evs.length === 0 && extras.length === 0 && <span style={{ fontSize: 11, color: "var(--fg-tertiary)" }}>—</span>}
+                          {evs.length === 0 && extras.length === 0 && closed.length === 0 && <span style={{ fontSize: 11, color: "var(--fg-tertiary)" }}>—</span>}
                         </div>
                       );
                     })}
@@ -847,9 +899,10 @@ export default function CalendarPage() {
                     const isSelected = iso !== null && iso === selectedDate;
                     const evs  = iso ? (eventsByDate[iso] ?? []) : [];
                     const extras = iso ? (extrasByDate[iso] ?? []) : [];
-                    // Events first, then tasks and key dates, three chips per cell in all.
-                    const shown = evs.slice(0, 3);
-                    const shownExtras = extras.slice(0, Math.max(0, 3 - shown.length));
+                    const closed = iso ? closedOn(iso) : [];
+                    // Closed days first (always all of them), then events, then tasks and key dates, three chips per cell.
+                    const shown = evs.slice(0, Math.max(0, 3 - closed.length));
+                    const shownExtras = extras.slice(0, Math.max(0, 3 - closed.length - shown.length));
                     const extra = evs.length + extras.length - shown.length - shownExtras.length;
                     return (
                       <div
@@ -858,6 +911,7 @@ export default function CalendarPage() {
                         onClick={() => { if (iso) setSelectedDate(iso === selectedDate ? null : iso); }}
                       >
                         <span className="dnum">{c.d}</span>
+                        {closed.map(closedChip)}
                         {shown.map((e) => (
                           <span key={`${e.id}:${e.date}`} className={evtClass(e)} title={eventTitle(e)} style={evtStyle(e)}>{repeatGlyph(e)}{e.title}</span>
                         ))}
@@ -875,7 +929,22 @@ export default function CalendarPage() {
             <div className="cal-detail">
               <div className="section">
                 <div className="detail-h">{detailLabel}</div>
-                {detailEvents.length === 0 && detailExtras.length === 0 ? (
+                {detailClosed.map((c) => (
+                  <div key={`c-${c.id}`} className="evt-card" style={{ background: "var(--neutral-fill)" }}>
+                    <div className="et" style={{ alignItems: "flex-start" }}>
+                      <CalendarOff aria-hidden="true" style={{ width: 13, height: 13, marginTop: 3, flexShrink: 0 }} />
+                      <span style={{ flex: 1 }}>No class: {c.reason}</span>
+                      {canManage && (
+                        <button type="button" title="Edit closed day" aria-label={`Edit closed day: ${c.reason}`} onClick={() => setClosedForm(c)}
+                          style={{ background: "none", border: "none", cursor: "pointer", color: "var(--fg-secondary)", width: 34, height: 34, margin: "-8px -8px -8px 0", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                          <Pencil style={{ width: 13, height: 13 }} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="em" style={{ paddingLeft: 19 }}>{c.programId ? c.programName : "Every program"}{c.startDate !== c.endDate && ` · ${closedDates(c)}`}</div>
+                  </div>
+                ))}
+                {detailEvents.length === 0 && detailExtras.length === 0 ? detailClosed.length > 0 ? null : (
                   <div style={{ padding: "10px 0", fontSize: 13, color: "var(--fg-tertiary)" }}>
                     {detailDate ? "Nothing on this day" : "Click a day to see its events"}
                   </div>
@@ -926,6 +995,11 @@ export default function CalendarPage() {
                     <Plus />Add event
                   </button>
                 )}
+                {canManage && detailDate && !detailClosed.some((c) => c.programId === null) && (
+                  <button className="btn-dashed" type="button" onClick={() => setClosedForm("new")}>
+                    <CalendarOff />Close {shortDate(detailDate)}
+                  </button>
+                )}
                 {layers.tasks && detailDate && (
                   <Link href={`/tasks?add=${detailDate}`} className="btn-dashed" style={{ textDecoration: "none" }} title="New task due this day">
                     <Plus />Add task due {shortDate(detailDate)}
@@ -963,6 +1037,17 @@ export default function CalendarPage() {
           </div>
         </div>
       </div>
+
+      {closedForm && (
+        <ClosedDayModal
+          programs={programs}
+          defaultDate={defaultDate}
+          existing={closedForm === "new" ? null : closedForm}
+          onClose={() => setClosedForm(null)}
+          onSaved={(saved) => closedDaysChanged({ text: closedSavedText(saved), held: saved.classesHeld.length > 0 })}
+          onRemoved={() => closedDaysChanged(null)}
+        />
+      )}
 
       {(addOpen || editingEvent) && (
         <EventModal

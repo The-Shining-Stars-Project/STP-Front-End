@@ -36,7 +36,8 @@ export default function Overview({ report, loading }: { report: ReportsDto | nul
   const att = report?.attendance;
   const period = report ? rangeText(report.from, report.to) : "";
   const num = (v: React.ReactNode) => (loading ? <Skeleton w={48} h={22} style={{ marginTop: 2 }} /> : v);
-  const notCounted = att ? att.rescheduled + att.notScheduled : 0;
+  // Not scheduled is mostly class days that aren't the star's days, so it would swamp this line.
+  const rescheduled = att?.rescheduled ?? 0;
   const maxStatus = t ? Math.max(1, ...STATUS_ROWS.map((r) => t[r.key])) : 1;
   const blank = report ? groupByProgram(report.blankRegisters) : [];
 
@@ -46,7 +47,7 @@ export default function Overview({ report, loading }: { report: ReportsDto | nul
         <StatCard
           label="Attendance rate"
           num={num(att && att.present + att.absent > 0 ? `${att.presentRatePct}%` : "—")}
-          delta={<><CalendarCheck aria-hidden />{(att?.present ?? 0).toLocaleString("en-US")} present · {(att?.absent ?? 0).toLocaleString("en-US")} absent{notCounted > 0 ? ` · ${notCounted.toLocaleString("en-US")} not counted` : ""}</>}
+          delta={<><CalendarCheck aria-hidden />{(att?.present ?? 0).toLocaleString("en-US")} present · {(att?.absent ?? 0).toLocaleString("en-US")} absent{rescheduled > 0 ? ` · ${rescheduled.toLocaleString("en-US")} rescheduled` : ""}</>}
           deltaClass="muted"
         />
         <StatCard
@@ -109,7 +110,7 @@ export default function Overview({ report, loading }: { report: ReportsDto | nul
 
       {blank.length > 0 && (
         <Widget id="blank-heading" title="Classes opened but never marked" icon={<ClipboardList className="ico ico--primary" />} linkText="Open Attendance" linkHref="/attendance" bodyClass="widget-body--padded">
-          <p className="rpt-note">Nobody was marked present or absent on these dates. If the class happened, mark it in Attendance. If it didn&apos;t, mark everyone Not scheduled.</p>
+          <p className="rpt-note">Nobody was marked present or absent on these dates. If the class happened, mark it in Attendance. If it didn&apos;t, add that date as a closed day on the Calendar.</p>
           <dl className="rpt-facts">
             {blank.map(([id, g]) => (
               <div key={id}>

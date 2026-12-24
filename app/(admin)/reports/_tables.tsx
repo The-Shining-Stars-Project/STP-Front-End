@@ -70,8 +70,8 @@ export function StarsTable({ report, loading, stale, filter, onExport, onMakeRep
     void onExport(
       "star-attendance",
       [
-        ["Name", "Preferred name first", "Program", "Location", "Status today", "Present", "Absent", "Not marked", "Not counted", "Attendance rate %"],
-        ...rows.map((s) => [s.name, s.displayName, s.programName, s.locations.join("; "), STAR_STATUS_LABELS[s.status], s.present, s.absent, s.unmarked, s.notCounted, counted(s) ? s.presentRatePct : null]),
+        ["Name", "Preferred name first", "Program", "Location", "Status today", "Present", "Absent", "Not marked", "Rescheduled", "Not scheduled", "Attendance rate %"],
+        ...rows.map((s) => [s.name, s.displayName, s.programName, s.locations.join("; "), STAR_STATUS_LABELS[s.status], s.present, s.absent, s.unmarked, s.rescheduled, s.notScheduled, counted(s) ? s.presentRatePct : null]),
       ],
       rows.length, `star-attendance-${rangeSlug(filter.from, filter.to)}.csv`, scopeOf(filter));
   }
@@ -83,9 +83,9 @@ export function StarsTable({ report, loading, stale, filter, onExport, onMakeRep
         <EmptyRow>No stars match. Try other dates or another program.</EmptyRow>
       ) : (
         <>
-          <p className="rpt-note">A star in two programs has a line for each. Not marked means others in the class were marked and this star wasn&apos;t. Not counted means rescheduled or not scheduled.</p>
+          <p className="rpt-note">A star in two programs has a line for each. Not marked means others in the class were marked and this star wasn&apos;t. Rescheduled and Not scheduled are left out of the rate. Not scheduled includes class days that aren&apos;t the star&apos;s days.</p>
           <div className="tbl-scroll">
-            <table className="tbl rpt-tbl" style={{ minWidth: 900 }}>
+            <table className="tbl rpt-tbl" style={{ minWidth: 1000 }}>
               <thead>
                 <tr>
                   {header("name", "Star")}
@@ -94,7 +94,8 @@ export function StarsTable({ report, loading, stale, filter, onExport, onMakeRep
                   {header("present", "Present")}
                   {header("absent", "Absent")}
                   {header("unmarked", "Not marked")}
-                  <th scope="col" className="num">Not counted</th>
+                  <th scope="col" className="num">Rescheduled</th>
+                  <th scope="col" className="num">Not scheduled</th>
                   {header("rate", "Attendance rate")}
                   <th scope="col"><span className="sr-only">Report</span></th>
                 </tr>
@@ -111,7 +112,8 @@ export function StarsTable({ report, loading, stale, filter, onExport, onMakeRep
                     <td className="num">{s.present}</td>
                     <td className="num">{s.absent}</td>
                     <td className="num">{s.unmarked}</td>
-                    <td className="num">{s.notCounted}</td>
+                    <td className="num">{s.rescheduled}</td>
+                    <td className="num">{s.notScheduled}</td>
                     <td><RateBar present={s.present} absent={s.absent} pct={s.presentRatePct} colorHex={s.programColorHex} /></td>
                     <td>
                       <button type="button" className="ss-btn" onClick={() => onMakeReport(s.participantId)} aria-label={`Make a report for ${s.displayName}`}>

@@ -252,6 +252,8 @@ export interface ProgramSummaryDto {
   nextSessionDate: string | null;
   nextSessionMeta: string | null;
   alertCount: number;
+  /** Only after saving a program: how many stars' own class days no longer fit its days. */
+  starsWithOldDays: number;
 }
 
 export interface ProgramDetailDto {
@@ -356,6 +358,17 @@ export interface ParticipantSummaryDto {
   secondaryProgramName: string | null;
   secondaryProgramSlug: string | null;
   secondaryProgramTrack: ProgramTrack | null;
+  /** One per program they are in, main program first. */
+  programDays: StarProgramDaysDto[];
+}
+
+/** Which of a program's class days a star comes to. */
+export interface StarProgramDaysDto {
+  programId: Guid;
+  /** "Monday, Wednesday", or "None" for every class day. Read it with `parseDays`. */
+  days: string;
+  /** The program has moved off one of these days since, so they are not used until someone picks again. */
+  ignored: boolean;
 }
 
 export interface ParticipantDetailDto extends ParticipantSummaryDto {
@@ -740,6 +753,8 @@ export interface UpdateParticipantDto {
   secondaryProgramId?: Guid;
   /** True removes the secondary enrollment (null alone means "unchanged"). */
   clearSecondaryProgram?: boolean;
+  /** Class days per program, from today on. Send only the ones that changed; "None" = every class day. */
+  programDays?: { programId: Guid; days: string }[];
 }
 
 // ── Staff ─────────────────────────────────────────────────────────────────────
@@ -864,6 +879,10 @@ export interface AttendanceRosterEntryDto {
   programSlug: string;
   programName: string;
   status: AttendanceStatus;
+  /** Class was on, but not on one of this star's days. While Not scheduled they are left out of the counts. */
+  offDay: boolean;
+  /** Teachers may use Not scheduled here: not one of the star's days, or a closed day. */
+  mayMarkNotScheduled: boolean;
   notes: AttendanceNoteDto[];
 }
 
@@ -886,6 +905,8 @@ export interface ScheduledSessionDto {
   markedCount: number;
   totalCount: number;
   isAdHoc: boolean;
+  /** Why there is no class that day. Null = class as usual. */
+  closedReason: string | null;
 }
 
 /** A single session's roster plus meta — the working view for taking attendance. */
@@ -903,11 +924,41 @@ export interface SessionRosterDto {
   submittedAt: string | null;
   /** Total hours the session ran — recorded for Pathways reporting. */
   hoursLogged: number | null;
+  /** Why there is no class that day. Null = class as usual. */
+  closedReason: string | null;
   entries: AttendanceRosterEntryDto[];
 }
 
 export interface SetSessionHoursDto {
   hours: number | null;
+}
+
+// ── Closed days ───────────────────────────────────────────────────────────────
+
+/** Dates with no class, for one program or all of them. */
+export interface ClosedDayDto {
+  id: Guid;
+  /** yyyy-MM-dd, the first closed day. */
+  startDate: string;
+  /** yyyy-MM-dd, the last closed day (included). */
+  endDate: string;
+  /** Null = every program. */
+  programId: Guid | null;
+  programName: string | null;
+  reason: string;
+}
+
+export interface SaveClosedDayDto {
+  startDate: string;
+  endDate: string;
+  programId: Guid | null;
+  reason: string;
+}
+
+export interface ClosedDaySavedDto {
+  closedDay: ClosedDayDto;
+  /** Classes on those days that already have Present or Absent marks. The marks stay and still count. */
+  classesHeld: { programId: Guid; programName: string; date: string }[];
 }
 
 // ── Dashboard ─────────────────────────────────────────────────────────────────
@@ -965,8 +1016,10 @@ export interface StarAttendanceReportDto {
   status: ParticipantStatus;
   present: number;
   absent: number;
-  /** Rescheduled or not scheduled: marked, but left out of the rate. */
-  notCounted: number;
+  /** Marked, but left out of the rate. */
+  rescheduled: number;
+  /** Also left out of the rate. Includes class days that aren't this star's days. */
+  notScheduled: number;
   /** Classes before today where others were marked and this star wasn't. */
   unmarked: number;
   /** From the Roster. More than one when the star moved during the range. */

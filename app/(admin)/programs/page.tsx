@@ -4,10 +4,12 @@ import { useState, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { AlertCircle, ChevronRight, Plus, X, Pencil, Check } from "lucide-react";
+import { AlertCircle, AlertTriangle, ChevronRight, Plus, X, Pencil, Check } from "lucide-react";
 import { programsApi } from "@/lib/api/programs";
 import { useMyPrograms, queryKeys } from "@/lib/api/hooks";
 import LoadError from "@/app/components/LoadError";
+import { useAuth } from "@/lib/auth/AuthProvider";
+import { CLASS_DAYS, daysLabel, daysToApi, parseDays } from "@/lib/classDays";
 import { ApiError } from "@/lib/api/client";
 import type { ProgramSummaryDto, CreateProgramDto, UpdateProgramDto, ProgramTrack } from "@/lib/types/api";
 
@@ -31,30 +33,6 @@ function colorFromHex(hex: string): ProgramColor {
 
 // ── Schedule helpers ──────────────────────────────────────────────────────────
 
-const DAYS: { full: string; abbr: string }[] = [
-  { full: "Sunday", abbr: "Sun" },
-  { full: "Monday", abbr: "Mon" },
-  { full: "Tuesday", abbr: "Tue" },
-  { full: "Wednesday", abbr: "Wed" },
-  { full: "Thursday", abbr: "Thu" },
-  { full: "Friday", abbr: "Fri" },
-  { full: "Saturday", abbr: "Sat" },
-];
-const DAY_ORDER = DAYS.map((d) => d.full);
-
-/** "Monday, Wednesday, Friday" | "None" | null → ["Monday","Wednesday","Friday"] */
-function parseDays(s: string | null | undefined): string[] {
-  if (!s || s === "None") return [];
-  return s.split(",").map((x) => x.trim()).filter(Boolean);
-}
-/** ["Monday","Wednesday","Friday"] → "Mon / Wed / Fri" (display label) */
-function scheduleLabel(days: string[]): string {
-  return days
-    .slice()
-    .sort((a, b) => DAY_ORDER.indexOf(a) - DAY_ORDER.indexOf(b))
-    .map((f) => DAYS.find((d) => d.full === f)?.abbr ?? f)
-    .join(" / ");
-}
 /** "09:00:00" → "09:00" for <input type="time"> */
 function hhmm(t: string | null): string {
   return t ? t.slice(0, 5) : "";
@@ -218,7 +196,7 @@ function ProgramFormModal({
               </span>
             </div>
             <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
-              {DAYS.map((d) => (
+              {CLASS_DAYS.map((d) => (
                 <button
                   key={d.full}
                   type="button"
@@ -314,6 +292,10 @@ export default function ProgramsPage() {
   const [mode, setMode] = useState<"create" | "edit" | null>(null);
   const [editing, setEditing] = useState<ProgramCard | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // The API allows only coordinators and admins to add or change a program.
+  const { canManage } = useAuth();
+  /** The program was moved to other days, and some of its stars come on days of their own. */
+  const [oldDays, setOldDays] = useState<{ program: string; stars: number } | null>(null);
 
   function closeModal() { setMode(null); setEditing(null); }
 
@@ -325,23 +307,27 @@ export default function ProgramsPage() {
     return {
       name: form.name.trim(),
       colorHex,
-      meetingDays: days.length ? days.join(", ") : "None",
+      meetingDays: daysToApi(days),
       track: form.track,
       startTime: form.start ? `${form.start}:00` : undefined,
       endTime: form.end ? `${form.end}:00` : undefined,
-      sessionSchedule: days.length ? scheduleLabel(days) : undefined,
+      sessionSchedule: days.length ? daysLabel(days) : undefined,
       defaultLocation: form.location.trim() || undefined,
     };
   }
 
   async function handleSubmit(form: ProgForm) {
     setSaveError(null);
+    setOldDays(null);
 
     if (mode === "edit" && editing) {
       const dto: UpdateProgramDto = { ...buildPayload(form) };
       try {
-        await programsApi.update(editing.id, dto);
+        const saved = await programsApi.update(editing.id, dto);
+        if (saved.starsWithOldDays > 0) setOldDays({ program: saved.name, stars: saved.starsWithOldDays });
         queryClient.invalidateQueries({ queryKey: queryKeys.programs });
+        // The Stars list says whose days no longer fit.
+        queryClient.invalidateQueries({ queryKey: queryKeys.participants });
       } catch (e) {
         // A failed save must not masquerade as a successful one (#35).
         setSaveError(e instanceof ApiError && e.detail ? e.detail : "Couldn't save the program — try again.");
@@ -389,10 +375,12 @@ export default function ProgramsPage() {
             <span className="date">{new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}</span>
           </div>
           <div className="right">
-            <button className="ss-btn ss-btn-primary" type="button" onClick={() => { setEditing(null); setMode("create"); }}>
-              <Plus className="ss-btn-icon" />
-              Create program
-            </button>
+            {canManage && (
+              <button className="ss-btn ss-btn-primary" type="button" onClick={() => { setEditing(null); setMode("create"); }}>
+                <Plus className="ss-btn-icon" />
+                Create program
+              </button>
+            )}
           </div>
         </div>
 
@@ -415,6 +403,16 @@ export default function ProgramsPage() {
               >
                 <X style={{ width: 14, height: 14 }} />
               </button>
+            </div>
+          )}
+          {oldDays && (
+            <div className="ss-alert is-warning" role="status" style={{ marginBottom: "var(--space-4)" }}>
+              <AlertTriangle aria-hidden="true" />
+              <span className="ss-alert-text">
+                {oldDays.stars === 1 ? "1 star" : `${oldDays.stars} stars`} in {oldDays.program} came on days it no longer meets. Until someone picks new days for them, they are expected at every class. On{" "}
+                <Link href="/students" style={{ color: "inherit", textDecoration: "underline" }}>Stars</Link>, use Check class days to find them.
+              </span>
+              <button className="ss-alert-action" type="button" style={{ background: "none", border: "none", cursor: "pointer", padding: "0 8px", minHeight: 34, font: "inherit", color: "inherit" }} onClick={() => setOldDays(null)}>Dismiss</button>
             </div>
           )}
           {loading ? (
@@ -441,14 +439,17 @@ export default function ProgramsPage() {
                             <AlertCircle style={{ width: 11, height: 11 }} />{p.alertCount}
                           </span>
                         )}
-                        <button
-                          type="button"
-                          className="prog-edit-btn"
-                          title="Edit program"
-                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); setEditing(p); setMode("edit"); }}
-                        >
-                          <Pencil style={{ width: 12, height: 12 }} />
-                        </button>
+                        {canManage && (
+                          <button
+                            type="button"
+                            className="prog-edit-btn"
+                            title="Edit program"
+                            aria-label={`Edit ${p.label}`}
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setEditing(p); setMode("edit"); }}
+                          >
+                            <Pencil style={{ width: 12, height: 12 }} />
+                          </button>
+                        )}
                       </span>
                     </div>
                     <div style={{ fontSize: 12, color: "var(--fg-secondary)" }}>

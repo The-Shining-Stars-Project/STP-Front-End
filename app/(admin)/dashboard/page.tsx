@@ -96,7 +96,11 @@ export default function DashboardPage() {
   /** When the list last moved up a row, so a tap already on its way doesn't hit the next alert. */
   const alertMovedAt = useRef(-Infinity);
   const participants: ParticipantSummaryDto[] = dashboard.data?.participants ?? [];
-  const roster: AttendanceRosterEntryDto[] = dashboard.data?.todayRoster ?? [];
+  // Rescheduled and Not scheduled are left out of every rate, so they are left out here too.
+  const roster: AttendanceRosterEntryDto[] = useMemo(
+    () => (dashboard.data?.todayRoster ?? []).filter((r) => r.status !== "Rescheduled" && r.status !== "NotScheduled"),
+    [dashboard.data?.todayRoster]
+  );
   const projects: ProjectDto[] = dashboard.data?.projects ?? [];
   const staff: StaffSummaryDto[] = dashboard.data?.staff ?? [];
   const programs: ProgramSummaryDto[] = dashboard.data?.programs ?? [];

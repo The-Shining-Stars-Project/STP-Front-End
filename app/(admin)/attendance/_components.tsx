@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { parseLocalDate } from "@/lib/format";
+import { programTint } from "@/lib/programColor";
 import { attendanceApi } from "@/lib/api/attendance";
 import {
   Users,
@@ -32,6 +33,7 @@ import type {
   SessionRosterDto,
   AttendanceStatus,
   AttendanceNoteDto,
+  AttendanceRosterEntryDto,
   ProgramSummaryDto,
 } from "@/lib/types/api";
 import { useDialogFocus } from "@/lib/useDialogFocus";
@@ -48,6 +50,9 @@ export const ATT_OPTS: { key: AttendanceStatus; icon: LucideIcon; label: string;
 
 export const FILTERS = ["all", "present", "absent", "rescheduled", "not scheduled", "unmarked"] as const;
 export type Filter = (typeof FILTERS)[number];
+
+/** Not one of this star's days, and nobody has said they came. They are left out of the counts. */
+export const notExpected = (e: AttendanceRosterEntryDto): boolean => e.offDay && e.status === "NotScheduled";
 
 export const CARD_STATUS: Record<
   ScheduledSessionDto["status"],
@@ -277,6 +282,7 @@ export function SessionCard({ card, onOpen }: { card: ScheduledSessionDto; onOpe
           {card.isAdHoc && (
             <span style={{ fontSize: 11, color: "var(--fg-tertiary)" }}>Ad-hoc</span>
           )}
+          {card.closedReason && <NoClassTag reason={card.closedReason} />}
         </div>
       </div>
 
@@ -296,6 +302,45 @@ export function SessionCard({ card, onOpen }: { card: ScheduledSessionDto; onOpe
         </div>
       </div>
     </button>
+  );
+}
+
+// ── Closed days ───────────────────────────────────────────────────────────────
+
+/** Marked as no class on the Calendar, but this class has marks or is open anyway. */
+function NoClassTag({ reason }: { reason: string }) {
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "var(--fg)" }}>
+      <CalendarOff aria-hidden="true" style={{ width: 12, height: 12, flexShrink: 0 }} />
+      <span style={{ overflowWrap: "anywhere" }}>No class on the Calendar: {reason}</span>
+    </span>
+  );
+}
+
+/** Programs with no class that day, and why. A class held anyway can still be opened. */
+export function NoClassList({ cards, spaced, busy, onOpen }: {
+  cards: ScheduledSessionDto[];
+  spaced: boolean;
+  busy: boolean;
+  onOpen: (programId: string) => void;
+}) {
+  return (
+    <section aria-label="No class" style={{ marginTop: spaced ? "var(--space-5)" : 0 }}>
+      <h3 style={{ margin: "0 0 var(--space-2)", fontSize: 15, fontWeight: 600 }}>No class</h3>
+      <ul style={{ listStyle: "none", margin: 0, padding: 0, border: "0.5px solid var(--border)", borderRadius: "var(--r-lg)", background: "var(--surface)" }}>
+        {cards.map((c, i) => (
+          <li key={c.programId} style={{ display: "flex", alignItems: "center", gap: "4px 10px", flexWrap: "wrap", padding: "8px var(--space-4)", borderTop: i > 0 ? "0.5px solid var(--border)" : undefined }}>
+            <CalendarOff aria-hidden="true" style={{ width: 14, height: 14, flexShrink: 0, color: "var(--fg-secondary)" }} />
+            <span aria-hidden="true" className="ss-dot" style={{ background: programTint(c.colorHex).accent }} />
+            <span style={{ fontSize: 13, fontWeight: 600 }}>{c.programName}</span>
+            <span style={{ flex: "1 1 160px", minWidth: 0, fontSize: 13, color: "var(--fg-secondary)", overflowWrap: "anywhere" }}>{c.closedReason}</span>
+            <button type="button" className="ss-btn" disabled={busy} aria-label={`Take attendance anyway: ${c.programName}`} onClick={() => onOpen(c.programId)}>
+              Take attendance anyway
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -380,6 +425,14 @@ export function RosterView({
 }) {
   const pct = (n: number) => (total ? `${Math.round((n / total) * 100)}%` : "0%");
 
+  // By the star's days, never by their mark: a row must not jump away while someone marks down the list.
+  const offDayRows = visibleEntries.filter((e) => e.offDay);
+  const rows = offDayRows.length > 0 ? [...visibleEntries.filter((e) => !e.offDay), ...offDayRows] : visibleEntries;
+  const weekday = `${parseLocalDate(selected.date).toLocaleDateString("en-US", { weekday: "long" })}s`;
+  const leftOut = selected.entries.filter(notExpected).length;
+  const someMayBeLeftOut = selected.entries.some((r) => r.mayMarkNotScheduled);
+  const canSubmit = selected.entries.length > 0 && selected.entries.every((e) => e.status !== "Unmarked");
+
   // Pathways sessions record total hours (client rule) — saved on blur, in-place.
   const [hours, setHours] = useState<string>(selected.hoursLogged != null ? String(selected.hoursLogged) : "");
   const [hoursState, setHoursState] = useState<"idle" | "saving" | "saved" | "error">("idle");
@@ -439,6 +492,7 @@ export function RosterView({
                   <MapPin style={{ width: 12, height: 12 }} />{selected.room}
                 </span>
               )}
+              {selected.closedReason && <NoClassTag reason={selected.closedReason} />}
               {selected.programTrack === "Pathways" && (
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
                   <Clock style={{ width: 12, height: 12 }} />
@@ -492,7 +546,9 @@ export function RosterView({
           <span className="num" style={{ color: "var(--danger)" }}>{absent}</span>
           <span className="delta danger"><UserX />{pct(absent)} of roster</span>
         </div>
-        {(rescheduled > 0 || notScheduled > 0) && (
+        {/* Shown from the start wherever such a mark can be made: appearing with the first one pushed the
+            list down, and the next tap missed its star. */}
+        {(canManage || someMayBeLeftOut || rescheduled > 0 || notScheduled > 0) && (
           <div className="adm-stat">
             <span className="label">Not counted</span>
             <span className="num" style={{ color: "var(--fg-secondary)" }}>{rescheduled + notScheduled}</span>
@@ -544,10 +600,19 @@ export function RosterView({
                 <tr><td colSpan={3} style={{ textAlign: "center", padding: "32px 16px", color: "var(--fg-tertiary)", fontSize: 13 }}>Loading roster…</td></tr>
               ) : visibleEntries.length === 0 ? (
                 <tr><td colSpan={3} style={{ textAlign: "center", padding: "32px 16px", color: "var(--fg-tertiary)", fontSize: 13 }}>
-                  {total === 0 ? "No active stars in this program." : "No stars match this filter."}
+                  {selected.entries.length === 0 ? "No active stars in this program." : "No stars match this filter."}
                 </td></tr>
-              ) : visibleEntries.map((r) => (
-                <tr key={r.recordId} data-mark-row style={{ borderBottom: "0.5px solid var(--border)" }}>
+              ) : rows.map((r) => (
+                <Fragment key={r.recordId}>
+                {r === offDayRows[0] && (
+                  <tr style={{ borderBottom: "0.5px solid var(--border)", background: "var(--bg-secondary)" }}>
+                    <th colSpan={3} scope="rowgroup" style={{ padding: "8px 16px", textAlign: "left", fontSize: 13, fontWeight: 600, color: "var(--fg)" }}>
+                      Not usually here on {weekday}
+                      <span style={{ marginLeft: 8, fontWeight: 400, color: "var(--fg-secondary)" }}>Mark anyone who came</span>
+                    </th>
+                  </tr>
+                )}
+                <tr data-mark-row style={{ borderBottom: "0.5px solid var(--border)" }}>
                   <td style={{ padding: "10px 16px" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                       <span className="ss-avatar sm" style={{ background: `var(--${r.programSlug}-fill)`, color: `var(--${r.programSlug})`, border: `0.5px solid var(--${r.programSlug}-border)` }}>
@@ -558,7 +623,9 @@ export function RosterView({
                   </td>
                   <td style={{ padding: "10px 16px", textAlign: "center" }}>
                     <div style={{ display: "inline-flex", gap: 3, alignItems: "center" }}>
-                      {ATT_OPTS.filter((o) => canManage || !isManagementStatus(o.key)).map((o) => {
+                      {/* Teachers get Not scheduled on a star's other days and on closed days. It stays put
+                          whatever the mark is, or the buttons would move under a double-tap. */}
+                      {ATT_OPTS.filter((o) => canManage || !isManagementStatus(o.key) || (o.key === "NotScheduled" && r.mayMarkNotScheduled)).map((o) => {
                         const Icon = o.icon;
                         return (
                           <button
@@ -575,8 +642,12 @@ export function RosterView({
                           </button>
                         );
                       })}
+                      {/* Keeps Present and Absent in one column when only some rows have the third button. */}
+                      {!canManage && someMayBeLeftOut && !r.mayMarkNotScheduled && !isManagementStatus(r.status) && (
+                        <span className="ss-att-btn" aria-hidden="true" style={{ visibility: "hidden" }} />
+                      )}
                       {/* A teacher can see (not change) a management status a coordinator set. */}
-                      {!canManage && isManagementStatus(r.status) && (
+                      {!canManage && isManagementStatus(r.status) && !(r.status === "NotScheduled" && r.mayMarkNotScheduled) && (
                         <span className="ss-chip is-active" title="Set by a coordinator or admin">{attendanceLabel(r.status)}</span>
                       )}
                       {canManage && !locked && (
@@ -588,6 +659,7 @@ export function RosterView({
                     <NoteButton count={r.notes.length} starName={r.displayName} onClick={() => onOpenNote(r.recordId)} />
                   </td>
                 </tr>
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -596,6 +668,7 @@ export function RosterView({
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 16px", borderTop: "0.5px solid var(--border)", gap: 12, flexWrap: "wrap" }}>
           <div style={{ display: "flex", gap: 12, alignItems: "center", fontSize: 13, color: "var(--fg-secondary)" }}>
             <span>{marked} of {total} marked</span>
+            {leftOut > 0 && <span>· {leftOut} not here on {weekday}</span>}
             {!locked && <span style={{ fontSize: 12, color: "var(--fg-tertiary)" }}>· changes save automatically</span>}
           </div>
           {locked ? (
@@ -626,7 +699,7 @@ export function RosterView({
             // so the confirmation is a nudge rather than a point of no return.
             <button
               className="ss-btn ss-btn-primary"
-              disabled={total === 0 || marked < total || submitting}
+              disabled={!canSubmit || submitting}
               onClick={onSubmit}
             >
               {submitting ? <Loader2 className="ss-btn-icon" style={{ animation: "spin 1s linear infinite" }} /> : <Check className="ss-btn-icon" />}

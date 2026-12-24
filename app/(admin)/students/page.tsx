@@ -3,6 +3,7 @@
 import { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import { daysUntil, parseLocalDate } from "@/lib/format";
+import { daysLabel, parseDays } from "@/lib/classDays";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { Skeleton } from "../components/Skeleton";
 import BulkActionsBar from "../components/BulkActionsBar";
@@ -12,6 +13,7 @@ import {
   Download,
   AlertTriangle,
   AlertCircle,
+  CalendarDays,
   Search,
   ChevronDown,
   ChevronUp,
@@ -26,7 +28,7 @@ import {
   type LucideIcon,
   Upload,
 } from "lucide-react";
-import { useParticipants, usePrograms } from "@/lib/api/hooks";
+import { useMyPrograms, useParticipants, usePrograms } from "@/lib/api/hooks";
 import { auditApi } from "@/lib/api/audit";
 import LoadError from "@/app/components/LoadError";
 import AddParticipantModal from "../components/AddParticipantModal";
@@ -93,6 +95,11 @@ type Student = {
   /** Dual enrolment: the star's second program, "" when none. */
   secondaryProgId: string;
   secondaryProgName: string;
+  /** "Mon / Wed" in each program. "" when they come every class day. */
+  days: string;
+  secondaryDays: string;
+  /** Their program changed its days, so theirs aren't used until someone picks again. */
+  oldDaysIn: string[];
   emergencyContacts: string;
 };
 
@@ -149,6 +156,16 @@ function loadView(): ViewState {
 
 // ── DTO → local type ──────────────────────────────────────────────────────────
 
+function classDaysIn(dto: ParticipantSummaryDto, programId: string | null): string {
+  const d = dto.programDays.find((x) => x.programId === programId);
+  return d && !d.ignored ? daysLabel(parseDays(d.days)) : "";
+}
+
+const EVERY_DAY = "Every class day";
+/** For the export: "Mon / Wed", or "MJC (Mon / Wed); Pathways (Every class day)" when they are in two programs. */
+const classDaysText = (s: Student): string =>
+  s.secondaryProgId ? `${s.progName} (${s.days || EVERY_DAY}); ${s.secondaryProgName} (${s.secondaryDays || EVERY_DAY})` : s.days || EVERY_DAY;
+
 function dtoToStudent(dto: ParticipantSummaryDto): Student {
   const d = parseLocalDate(dto.startDate);
   const startLabel = d.toLocaleDateString("en-US", { month: "short", year: "numeric" });
@@ -178,6 +195,10 @@ function dtoToStudent(dto: ParticipantSummaryDto): Student {
     allergies: dto.allergies ? `${dto.allergies}${dto.allergyAnaphylactic ? " *" : ""}` : "",
     secondaryProgId: dto.secondaryProgramId ?? "",
     secondaryProgName: dto.secondaryProgramName ?? "",
+    days: classDaysIn(dto, dto.programId),
+    secondaryDays: classDaysIn(dto, dto.secondaryProgramId),
+    // Only the statuses that are on a register: a former star's days bother nobody.
+    oldDaysIn: ["Active", "Attention", "AuthPending"].includes(dto.status) ? dto.programDays.filter((d) => d.ignored).map((d) => d.programId) : [],
     emergencyContacts: (dto.emergencyContacts ?? []).join("; "),
   };
 }
@@ -199,9 +220,9 @@ const STARS_CSV_FILENAME = "stars.csv";
 /** Builds and downloads the CSV. Returns the number of DATA rows, for the audit report. */
 function exportCsv(rows: Student[]): number {
   const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
-  const header = ["Name", "Preferred name", "DOB", "Birth year", "Program", "Also enrolled in", "Status", "Alerts", "Attendance %", "Service coordinator", "Started", "Guardian", "Guardian phone", "Guardian email", "Emergency contacts", "Referral source", "T-shirt size", "POS expiry", "IPP expiry", "Allergies (* = anaphylactic)"];
+  const header = ["Name", "Preferred name", "DOB", "Birth year", "Program", "Also enrolled in", "Class days", "Status", "Alerts", "Attendance %", "Service coordinator", "Started", "Guardian", "Guardian phone", "Guardian email", "Emergency contacts", "Referral source", "T-shirt size", "POS expiry", "IPP expiry", "Allergies (* = anaphylactic)"];
   const lines = rows.map((s) =>
-    [s.nm, s.preferred, s.dob, s.birthYear, s.progName, s.secondaryProgName, STATUS_BADGE[s.status]?.label ?? s.status, s.alerts.join("; ") || "none", s.att ?? "", s.sc, s.startRaw, s.guardianName, s.guardianPhone, s.guardianEmail, s.emergencyContacts, s.referralSource, s.tShirtSize, s.authExpiry, s.ippExpiry, s.allergies]
+    [s.nm, s.preferred, s.dob, s.birthYear, s.progName, s.secondaryProgName, classDaysText(s), STATUS_BADGE[s.status]?.label ?? s.status, s.alerts.join("; ") || "none", s.att ?? "", s.sc, s.startRaw, s.guardianName, s.guardianPhone, s.guardianEmail, s.emergencyContacts, s.referralSource, s.tShirtSize, s.authExpiry, s.ippExpiry, s.allergies]
       .map(esc)
       .join(",")
   );
@@ -246,6 +267,7 @@ export default function StudentsPage() {
   const [programFilter, setProgramFilter] = useState<string | null>(initialView.programFilter);
   const [alertsOnly, setAlertsOnly] = useState(initialView.alertsOnly);
   const [query, setQuery] = useState(initialView.query);
+  const [oldDaysOnly, setOldDaysOnly] = useState(false);
 
   // sorting + paging + selection
   const [sortKey, setSortKey] = useState<SortKey>(initialView.sortKey);
@@ -270,6 +292,16 @@ export default function StudentsPage() {
     notinterested: data.filter((d) => d.status === "notinterested").length,
   };
 
+  // Only for those who can pick new days: a teacher can't, so it would ask for something they can't do.
+  // Nor can a coordinator for a program they aren't on.
+  const myPrograms = useMyPrograms().data;
+  const daysToCheck = useMemo(() => {
+    const mine = new Set(canManage ? myPrograms?.map((p) => p.id) : []);
+    return new Set(data.filter((d) => d.oldDaysIn.some((id) => mine.has(id))).map((d) => d.id));
+  }, [data, myPrograms, canManage]);
+  const oldDaysCount = daysToCheck.size;
+  // Once the last one is fixed its button is gone, so the filter must not go on hiding everyone.
+  const showOldDays = oldDaysOnly && oldDaysCount > 0;
   const alertStudentCount = data.filter((d) => d.alerts.length > 0).length;
 
   // Existing coordinators, for quick-pick when bulk-assigning.
@@ -284,6 +316,7 @@ export default function StudentsPage() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const rows = data.filter((d) => {
+      if (showOldDays && !daysToCheck.has(d.id)) return false;
       if (statusTab !== "all" && d.status !== statusTab) return false;
       // A program pill matches stars in it as their main OR their second program.
       if (programFilter !== null && d.progId !== programFilter && d.secondaryProgId !== programFilter) return false;
@@ -298,7 +331,7 @@ export default function StudentsPage() {
       return a.display.localeCompare(b.display) * dir;
     });
     return rows;
-  }, [data, statusTab, programFilter, alertsOnly, query, sortKey, sortDir]);
+  }, [data, statusTab, programFilter, alertsOnly, showOldDays, daysToCheck, query, sortKey, sortDir]);
 
   // Filters can shrink the result set below the current page — clamp when reading.
   const pageCount = Math.max(1, Math.ceil(filtered.length / rowsPerPage));
@@ -351,6 +384,7 @@ export default function StudentsPage() {
     setStatusTab(known ? status : "all");
     setProgramFilter(null);
     setAlertsOnly(false);
+    setOldDaysOnly(false);
     setQuery("");
     setPage(1);
     setCreated({
@@ -423,6 +457,7 @@ export default function StudentsPage() {
     statusTab === "all" ? "All statuses" : STATUS_BADGE[statusTab].label,
     programFilter === null ? "all programs" : programs.find((p) => p.id === programFilter)?.name ?? "one program",
     ...(alertsOnly ? ["alerts only"] : []),
+    ...(showOldDays ? ["class days to check"] : []),
   ].join(" · ");
 
   const TAB_DEFS: { key: StatusTab; cls: string; label: string; count: number }[] = [
@@ -580,6 +615,27 @@ export default function StudentsPage() {
             Alerts only
             {alertsOnly && <Check style={{ width: 12, height: 12 }} />}
           </button>
+          {oldDaysCount > 0 && (
+            <button
+              type="button"
+              className="ss-chip"
+              title="Their program changed its days, so theirs aren't used until someone picks again"
+              style={showOldDays
+                ? { cursor: "pointer", background: "var(--warning-fill)", color: "var(--warning-text)", borderColor: "var(--warning-border)" }
+                : { cursor: "pointer" }}
+              onClick={() => {
+                // They can be in any status or program, so this shows all of them, not what the other filters leave.
+                if (!showOldDays) { setStatusTab("all"); setProgramFilter(null); setAlertsOnly(false); setQuery(""); }
+                setOldDaysOnly(!showOldDays);
+                setPage(1);
+              }}
+              aria-pressed={showOldDays}
+            >
+              <CalendarDays style={{ width: 12, height: 12 }} aria-hidden="true" />
+              Check class days ({oldDaysCount})
+              {showOldDays && <Check style={{ width: 12, height: 12 }} aria-hidden="true" />}
+            </button>
+          )}
           <div className="search">
             <Search />
             <input
@@ -595,9 +651,11 @@ export default function StudentsPage() {
         {selected.size > 0 && (
           <BulkActionsBar
             ids={[...selected]}
+            programsOf={(id) => { const d = data.find((x) => x.id === id); return d ? [d.progId, d.secondaryProgId].filter(Boolean) : []; }}
             programs={programs}
             coordinators={coordinators}
             isAdmin={isAdmin}
+            canManage={canManage}
             onClear={() => setSelected(new Set())}
             onMadeFormer={(ids) => setMadeFormer((before) => [...new Set([...before, ...ids])])}
           />
@@ -712,6 +770,7 @@ export default function StudentsPage() {
                         <span className="cell-prog" style={{ flexWrap: "wrap" }}>
                           <span className="ss-dot" style={{ background: tint.accent }} aria-hidden="true" />
                           {d.progName}
+                          {d.days && <span style={{ fontSize: 12, color: "var(--fg-secondary)", whiteSpace: "nowrap" }}>{d.days}</span>}
                           {/* Second program: its own dot AND the words "Also in", so it never
                               reads by colour alone. */}
                           {d.secondaryProgName && (
@@ -720,10 +779,16 @@ export default function StudentsPage() {
                               style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "1px 8px", borderRadius: "var(--r-pill)", border: "0.5px solid var(--border)", fontSize: 11, color: "var(--fg-secondary)", whiteSpace: "nowrap" }}
                             >
                               <span className="ss-dot" style={{ background: programTint(colorById.get(d.secondaryProgId)).accent }} aria-hidden="true" />
-                              Also in {d.secondaryProgName}
+                              Also in {d.secondaryProgName}{d.secondaryDays && ` · ${d.secondaryDays}`}
                             </span>
                           )}
                         </span>
+                        {daysToCheck.has(d.id) && (
+                          <div title="Their program changed its days, so theirs aren't used until someone picks again"
+                            style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 3, fontSize: 12, color: "var(--warning-text)" }}>
+                            <AlertTriangle style={{ width: 12, height: 12, flexShrink: 0 }} aria-hidden="true" />Check class days
+                          </div>
+                        )}
                       </td>
                       <td>
                         <span className={`ss-badge ${badge.cls}`}>

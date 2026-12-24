@@ -15,6 +15,8 @@ export const attendanceApi = {
   getProgramSession: (programId: string, date?: string)   => api.get<SessionRosterDto>(`/api/attendance/session?programId=${programId}${date ? `&date=${date}` : ""}`),
   /** Opens (gets or creates) the session for a program on a date. POST — GETs no longer create (#23). */
   openProgramSession: (programId: string, date?: string)  => api.post<SessionRosterDto>("/api/attendance/session", { programId, date }),
+  /** The same check of each star's days, just before submitting. Adds nobody who joined since it was opened. */
+  recheckBeforeSubmit: (programId: string, date?: string) => api.post<SessionRosterDto>("/api/attendance/session", { programId, date, beforeSubmit: true }),
   /** Finalizes a session, locking its records. Any teacher assigned to the program may submit. */
   submitSession: (sessionId: string)                      => api.post<void>(`/api/attendance/session/${sessionId}/submit`, {}),
   /**

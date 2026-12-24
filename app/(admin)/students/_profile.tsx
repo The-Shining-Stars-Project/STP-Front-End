@@ -26,10 +26,12 @@ import {
 } from "lucide-react";
 import { participantsApi } from "@/lib/api/participants";
 import { ApiError, describeApiError } from "@/lib/api/client";
-import { usePrograms, queryKeys } from "@/lib/api/hooks";
+import { useMyPrograms, usePrograms, queryKeys } from "@/lib/api/hooks";
+import { daysLabel, daysToApi, parseDays } from "@/lib/classDays";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import TShirtSizeInput from "../components/TShirtSizeInput";
 import ProgramPills from "../components/ProgramPills";
+import ClassDaysPicker from "../components/ClassDaysPicker";
 import { EmergencyContactsField, EmergencyContactsView, cleanContacts, draftFromContacts } from "../components/EmergencyContactsField";
 import { raisesRenewalAlerts } from "@/lib/starStatus";
 import ArtsProfileWidget from "./_arts_profile";
@@ -84,7 +86,19 @@ type Form = {
   intakeDocs: boolean; diploma: "" | "yes" | "no"; secondaryProgramId: string;
   startDate: string; emergencyContacts: string[];
   sdp: "" | "yes" | "no"; sdpFms: string; sdpFacilitator: string; sdpFacilitatorEmail: string; sdpStartDate: string;
+  /** Class days by program id, only the ones picked in this edit. An open tab must not put old days back. */
+  classDays: Record<string, string[]>;
 };
+
+/** Their days don't fit the program's any more, so nothing uses them. */
+function OldDays({ days, program }: { days: string; program: string }) {
+  return (
+    <div style={{ display: "flex", alignItems: "flex-start", gap: 6, marginTop: 4, fontSize: 13, color: "var(--warning-text)" }}>
+      <AlertTriangle aria-hidden="true" style={{ width: 14, height: 14, marginTop: 2, flexShrink: 0 }} />
+      <span>Was {days}, but {program} has changed its days since. Until someone picks again, they are expected at every class.</span>
+    </div>
+  );
+}
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
@@ -96,6 +110,8 @@ export default function ParticipantProfile({ id }: { id: string }) {
   const [detail, setDetail] = useState<ParticipantDetailDto | null>(null);
   // Cached + shared via React Query (#34).
   const programs: ProgramSummaryDto[] = usePrograms().data ?? [];
+  // Class days can only be set by staff on that program (the API refuses anyone else).
+  const myPrograms: ProgramSummaryDto[] = useMyPrograms().data ?? [];
   const [loading, setLoading] = useState(true);
   const [missing, setMissing] = useState(false);
 
@@ -107,6 +123,7 @@ export default function ParticipantProfile({ id }: { id: string }) {
     areasOfConcern: "", scEmail: "", scPhone: "", remind: "", intakeDocs: false, diploma: "", secondaryProgramId: "",
     startDate: "", emergencyContacts: [""],
     sdp: "", sdpFms: "", sdpFacilitator: "", sdpFacilitatorEmail: "", sdpStartDate: "",
+    classDays: {},
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -162,6 +179,7 @@ export default function ParticipantProfile({ id }: { id: string }) {
       sdpFacilitator: d.sdpIndependentFacilitator ?? "",
       sdpFacilitatorEmail: d.sdpIndependentFacilitatorEmail ?? "",
       sdpStartDate: d.sdpStartDate ?? "",
+      classDays: {},
     };
   }
 
@@ -236,6 +254,10 @@ export default function ParticipantProfile({ id }: { id: string }) {
       sdpIndependentFacilitatorEmail: form.sdp === "yes" ? form.sdpFacilitatorEmail.trim() : "",
       sdpStartDate: form.sdp === "yes" && form.sdpStartDate ? form.sdpStartDate : undefined,
       clearSdpStartDate: !(form.sdp === "yes" && form.sdpStartDate),
+      // A program that was picked and then dropped again keeps its days out of this save.
+      programDays: Object.entries(form.classDays)
+        .filter(([programId]) => programId === form.programId || programId === form.secondaryProgramId)
+        .map(([programId, days]) => ({ programId, days: daysToApi(days) })),
     };
     try {
       const updated = await participantsApi.update(id, dto);
@@ -322,6 +344,55 @@ export default function ParticipantProfile({ id }: { id: string }) {
     <div>
       <div className="ss-label" style={{ marginBottom: 6 }}>{label}</div>
       {editing ? edit : <div style={{ fontSize: 14, color: "var(--fg)" }}>{view}</div>}
+    </div>
+  );
+
+  const inOne = !detail.secondaryProgramId;
+  const classDaysView = (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      {detail.programDays.map((d) => {
+        const name = d.programId === detail.programId ? detail.programName : detail.secondaryProgramName;
+        const label = daysLabel(parseDays(d.days));
+        return (
+          <div key={d.programId}>
+            {!inOne && <span style={{ color: "var(--fg-secondary)" }}>{name} · </span>}
+            {d.ignored || !label ? "Every class day" : label}
+            {d.ignored && <OldDays days={label} program={name ?? "The program"} />}
+          </div>
+        );
+      })}
+    </div>
+  );
+  const classDaysEdit = (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {[form.programId, form.secondaryProgramId].filter(Boolean).map((pid) => {
+        const saved = detail.programDays.find((d) => d.programId === pid);
+        const savedDays = parseDays(saved?.days);
+        const mine = myPrograms.find((p) => p.id === pid);
+        const name = programs.find((p) => p.id === pid)?.name ?? "This program";
+        const picked = form.classDays[pid];
+        // Not in this program yet, so the API hasn't said which days they had if they were in it before.
+        // Those would hold again, so no answer is shown as chosen.
+        const joining = !saved && !picked && parseDays(programs.find((p) => p.id === pid)?.meetingDays).length > 0;
+        return (
+          <div key={pid}>
+            {form.secondaryProgramId && <div style={{ fontSize: 13, color: "var(--fg-secondary)", marginBottom: 4 }}>{name}</div>}
+            {mine
+              ? <ClassDaysPicker program={mine} value={picked ?? (!saved ? null : saved.ignored ? [] : savedDays)}
+                  onChange={(days) => setForm((f) => {
+                    const classDays = { ...f.classDays, [pid]: days ?? [] };
+                    if (!days && !saved) delete classDays[pid];
+                    return { ...f, classDays };
+                  })} />
+              : <span style={{ fontSize: 13 }}>{!joining && `${saved?.ignored ? "Every class day" : daysLabel(savedDays) || "Every class day"} `}<span style={{ color: "var(--fg-secondary)" }}>(only staff on {name} can change this)</span></span>}
+            {joining && <div style={{ fontSize: 13, color: "var(--fg-secondary)", marginTop: 4 }}>Every class day, or the days they had in {name} before.{mine && " Pick to change that."}</div>}
+            {saved?.ignored && !picked && <OldDays days={daysLabel(savedDays)} program={name} />}
+          </div>
+        );
+      })}
+      {[form.programId, form.secondaryProgramId].some((pid) => parseDays(myPrograms.find((p) => p.id === pid)?.meetingDays).length > 0) && (
+        <div style={{ fontSize: 12, color: "var(--fg-secondary)" }}>From today on, attendance starts them as Not scheduled on the other days. Classes already past keep their marks.</div>
+      )}
     </div>
   );
 
@@ -474,6 +545,10 @@ export default function ParticipantProfile({ id }: { id: string }) {
                   exclude={form.programId ? [form.programId] : []}
                 />
               )}
+
+              <div style={{ gridColumn: "1 / -1" }}>
+                {field("Class days", classDaysView, classDaysEdit)}
+              </div>
 
               {field(
                 "Service coordinator",

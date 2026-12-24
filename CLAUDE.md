@@ -82,9 +82,19 @@ route protection lives in `proxy.ts`, not `middleware.ts`.
 - Attendance: teachers mark Present/Absent, can submit, and can reopen a session within 7 days
   of the class (API setting `Attendance:TeacherReopenDays`; it 403s with the reason after that,
   so show the message, don't hide the button). Managers reopen any time. Only managers see
-  Rescheduled / Not scheduled and the Clear button. Tapping a mark twice never clears it (iPad
+  Rescheduled / Not scheduled and the Clear button, except that a teacher gets Not scheduled where the
+  API says `mayMarkNotScheduled`. Tapping a mark twice never clears it (iPad
   double-taps did). A mark that fails to save is undone and its star named in `FailedMarksBar`, which
   stays until that star saves; don't report it through the page's one shared error line.
+- In the register, group and order rows by the star's days (`offDay`), never by their mark, and don't let
+  anything above the list appear after the first mark: a moving row sends the next tap to the wrong star.
+- Submit re-reads the register with `recheckBeforeSubmit`, not a plain GET: the API then blanks an automatic
+  Not scheduled whose days have changed, so that star is asked about before the marks lock.
+- Class days: use `lib/classDays` and `ClassDaysPicker`. `ignored` days name a weekday the program no
+  longer meets; the star is expected at every class until someone picks again. Only people who can change
+  days see "Check class days".
+- Closed days show on the Calendar whatever the program filter says. A closed program with nothing marked
+  sits under "No class" on Attendance, with "Take attendance anyway".
 - Show a star's `displayName` (or `participantName`): the API puts the preferred name first. Use
   `fullName` only in edit forms and CSVs. Search both.
 - Former and not-interested stars raise no POS / IPP alerts (`raisesRenewalAlerts`).

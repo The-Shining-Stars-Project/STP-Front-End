@@ -303,6 +303,9 @@ button.chk { cursor: pointer; }
 .evt.task { background: transparent; color: var(--fg-secondary); border: 1px dashed var(--border-strong); }
 .evt.task.is-overdue { color: var(--danger-text); border-color: var(--danger-border); }
 .evt.keydate { background: var(--bg-tertiary); color: var(--fg-secondary); border-left: 3px solid var(--fg-tertiary); border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+/* No class that day: outlined, with an icon and the words. Two lines, so the reason shows in a narrow cell. */
+.evt.closed { background: var(--neutral-fill); color: var(--neutral-text); border: 1px solid var(--neutral-border); font-weight: var(--w-medium); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.evt.closed svg { display: inline; width: 10px; height: 10px; margin-right: 3px; vertical-align: -1px; }
 .cal-theme-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; margin-bottom: var(--space-3); border: var(--bw) solid var(--border); border-radius: var(--r-md); background: var(--bg-secondary); font-size: var(--fs-meta); color: var(--fg-secondary); }
 .cal-theme-banner .theme { font-weight: var(--w-medium); color: var(--fg); }
 .evt .more { color: var(--fg-secondary); }
