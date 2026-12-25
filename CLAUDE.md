@@ -65,10 +65,18 @@ route protection lives in `proxy.ts`, not `middleware.ts`.
   and PDF previews rendered blank.
 - No mock or demo fallbacks in production paths. Demo rows rendering in prod caused
   "Save does nothing" bugs twice.
-- Program colors (MJC blue, Pathways teal, Manteca coral, Productions amber) come from each
-  program's `colorHex` via `ProgramTheme`. Don't hardcode them. Prefer inline
-  `programTint(colorHex)` over `.ss-dot.<slug>` classes: slugs like `pathways:-manteca` get no
-  CSS rule and render colourless.
+- Program colors come from each program's `colorHex`: use inline `programTint(colorHex)`, looking the
+  program up by id in `usePrograms()` when the row has no `colorHex`. Never build a class or variable
+  from the slug (`.ss-dot.<slug>`, `var(--<slug>-fill)`): two of the three live slugs contain a colon,
+  so those rendered colourless until Dec 2026. Documents' four fixed tags are the exception.
+- A date, month or tap that loads data by hand must drop an answer that is no longer the latest:
+  typing a date asks for several days on the way, and a slow one once replaced the day picked. Copy
+  `cardsSeq` in `attendance/page.tsx`, or an `active` flag cleared by the effect. A save that finishes
+  after the month was changed must not be written into the new month, and a month is read only after its
+  own saves are in: use `lib/usePendingSaves` (`save` in `students/_tracker.tsx` shows both).
+- Attendance marks go through `useSavingMarks` (`attendance/_failed-marks.tsx`): `sendMark` keeps one star's
+  marks in order, anything that reads a register passes it through `newestMarks`, and Submit stops when
+  `marksDone` says a mark failed, or the old mark is locked in.
 - "Today" is `localDateKey()` / `localMonthKey()` from `lib/format`, never
   `toISOString().slice(...)` (UTC flips to tomorrow after ~5 pm Pacific).
 - Write `{" "}` after an expression or element when the text that follows has an entity (`&apos;`) and

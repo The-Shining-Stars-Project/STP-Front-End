@@ -1,12 +1,14 @@
 "use client";
 
-import { localMonthKey } from "@/lib/format";
+import { localMonthKey, monthLabel } from "@/lib/format";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardList, RefreshCw, Check, X } from "lucide-react";
 import { describeApiError } from "@/lib/api/client";
 import { progressApi, goalBankApi } from "@/lib/api/progress";
 import { taxonomyApi } from "@/lib/api/taxonomy";
+import { withPick, withoutSent, type ScoreDraft } from "@/lib/scoreDraft";
+import { usePendingSaves } from "@/lib/usePendingSaves";
 import type {
   ObjectiveAreaDto,
   ProgramTrack,
@@ -90,22 +92,50 @@ export default function TrackerWidget({ participantId, tracks = ["PartTime"] }: 
   // Score edits are held here until "Save scores" — key `${subSkillId}:${week}`, null = clear.
   // Per-cell autosave (the old way) let two quick changes race, and the older reply would
   // win and "reset" the cell; it also had no way to clear a score at all.
-  const [draft, setDraft] = useState<Map<string, DataScore | null>>(new Map());
-  const [savingScores, setSavingScores] = useState(false);
+  const [draft, setDraft] = useState<ScoreDraft>(new Map());
+  const [sending, setSending] = useState<ScoreDraft | null>(null); // the scores in the save that is running
+  const savingScores = sending !== null;
   const [scoreError, setScoreError] = useState<string | null>(null);
 
   useEffect(() => { taxonomyApi.getObjectiveAreas().then(setAreas).catch(() => setAreas([])); }, []);
   useEffect(() => { goalBankApi.get().then(setGoalBank).catch(() => setGoalBank([])); }, []);
 
+  // Goes up each time a month is opened. A save that finishes after that must not touch the screen, or one
+  // month's scores show under another. Opening a month waits for its own saves, so nothing is missed.
+  const visit = useRef(0);
+  const scope = `${participantId}|${month}`;
+  const { saveInOrder, savesDone } = usePendingSaves();
+
   useEffect(() => {
+    visit.current++;
+    let active = true;
     setLoading(true);
     setDraft(new Map());
     setScoreError(null);
-    progressApi.getStarMonth(participantId, month)
-      .then((d) => { setData(d); setError(false); setSummaryForm(sumFrom(d.monthlySummary)); })
-      .catch(() => setError(true))
-      .finally(() => setLoading(false));
-  }, [participantId, month]);
+    savesDone(scope)
+      .then(() => progressApi.getStarMonth(participantId, month))
+      .then((d) => { if (active) { setData(d); setError(false); setSummaryForm(sumFrom(d.monthlySummary)); } })
+      .catch(() => { if (active) setError(true); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [participantId, month, scope, savesDone]);
+
+  /**
+   * Sends a save and returns its answer with a way to show it. Saves of the same `field` go out one at a
+   * time, so the last tap is the last one stored. No `field` means the whole month (scores change the levels
+   * too), which waits for everything before it. `show` does nothing once this month has been left.
+   */
+  async function save<T>(send: () => Promise<T>, field?: string) {
+    const started = visit.current;
+    const answer = await saveInOrder(scope, send, field);
+    return {
+      answer,
+      stillHere: started === visit.current,
+      show(change: (prev: StarMonthDto) => StarMonthDto) {
+        if (started === visit.current) setData((prev) => (prev ? change(prev) : prev));
+      },
+    };
+  }
 
   const entryMap = useMemo(() => {
     const m = new Map<string, WeeklyDataEntryDto>();
@@ -131,69 +161,67 @@ export default function TrackerWidget({ participantId, tracks = ["PartTime"] }: 
   }, [data]);
 
   function saveNote(kind: GoalBankKind, week: number, goalBankEntryId: string | null, customText: string | null) {
-    progressApi.recordNote(participantId, month, { weekNumber: week, kind, goalBankEntryId, customText })
-      .then((saved) => setData((prev) => prev
-        ? { ...prev, noteSelections: [...prev.noteSelections.filter((n) => !(n.kind === kind && n.weekNumber === week)), saved] }
-        : prev))
+    save(() => progressApi.recordNote(participantId, month, { weekNumber: week, kind, goalBankEntryId, customText }), `note:${kind}:${week}`)
+      .then(({ answer, show }) => show((prev) => (
+        { ...prev, noteSelections: [...prev.noteSelections.filter((n) => !(n.kind === kind && n.weekNumber === week)), answer] })))
       .catch(() => {});
   }
 
   function saveSummary() {
     setSavingSummary(true);
-    progressApi.upsertSummary(participantId, month, summaryForm)
-      .then((saved) => setData((prev) => (prev ? { ...prev, monthlySummary: saved } : prev)))
+    save(() => progressApi.upsertSummary(participantId, month, summaryForm), "summary")
+      .then(({ answer, show }) => show((prev) => ({ ...prev, monthlySummary: answer })))
       .catch(() => {})
       .finally(() => setSavingSummary(false));
   }
 
   function editScore(subSkillId: string, week: number, score: DataScore | null) {
     const key = `${subSkillId}:${week}`;
-    setDraft((prev) => {
-      const next = new Map(prev);
-      const saved = entryMap.get(key)?.score ?? null;
-      if (score === saved) next.delete(key); else next.set(key, score);
-      return next;
-    });
+    setDraft((prev) => withPick(prev, key, score, entryMap.get(key)?.score ?? null, sending));
   }
 
   function discardScores() { setDraft(new Map()); setScoreError(null); }
 
   async function saveScores() {
     if (draft.size === 0) return;
-    setSavingScores(true);
+    setSending(draft);
     setScoreError(null);
+    const started = visit.current;
     const changes = [...draft.entries()].map(([key, score]) => {
       const [subSkillId, w] = key.split(":");
       return { participantId, subSkillId, weekNumber: Number(w), score };
     });
     try {
-      const res = await progressApi.saveWeekly({ monthKey: month, changes });
+      const { answer, stillHere, show } = await save(() => progressApi.saveWeekly({ monthKey: month, changes }));
       const touched = new Set(changes.map((c) => c.subSkillId));
-      setData((prev) => prev ? {
+      show((prev) => ({
         ...prev,
-        entries: [...prev.entries.filter((e) => !touched.has(e.subSkillId)), ...res.entries],
-        snapshots: [...prev.snapshots.filter((sn) => !touched.has(sn.subSkillId)), ...res.snapshots],
-      } : prev);
-      setDraft(new Map());
+        entries: [...prev.entries.filter((e) => !touched.has(e.subSkillId)), ...answer.entries],
+        snapshots: [...prev.snapshots.filter((sn) => !touched.has(sn.subSkillId)), ...answer.snapshots],
+      }));
+      // Anything picked while this was saving is still unsaved.
+      if (stillHere) setDraft((now) => withoutSent(now, draft));
     } catch (e) {
-      setScoreError(describeApiError(e, "Couldn't save the scores — nothing was changed. Try again."));
+      // Leaving a month drops its draft, so say which month needs its scores again.
+      setScoreError(started === visit.current
+        ? describeApiError(e, "Couldn't save the scores — nothing was changed. Try again.")
+        : `The scores for ${monthLabel(month)} weren't saved. Enter them again for that month.`);
     } finally {
-      setSavingScores(false);
+      setSending(null);
     }
   }
 
   function confirmLevel(subSkillId: string, level: ProgressLevel) {
-    progressApi.confirmMonthEnd(participantId, month, { subSkillId, level })
-      .then((saved) => setData((prev) => prev
-        ? { ...prev, snapshots: [...prev.snapshots.filter((s) => s.subSkillId !== subSkillId), saved] }
-        : prev))
+    save(() => progressApi.confirmMonthEnd(participantId, month, { subSkillId, level }), `level:${subSkillId}`)
+      .then(({ answer, show }) => show((prev) => (
+        { ...prev, snapshots: [...prev.snapshots.filter((s) => s.subSkillId !== subSkillId), answer] })))
       .catch(() => {});
   }
 
   function recompute() {
     setComputing(true);
-    progressApi.computeMonthEnd(participantId, month)
-      .then((snaps) => setData((prev) => (prev ? { ...prev, snapshots: snaps } : prev)))
+    save(() => progressApi.computeMonthEnd(participantId, month))
+      .then(({ answer, show }) => show((prev) => ({ ...prev, snapshots: answer })))
       .catch(() => {})
       .finally(() => setComputing(false));
   }

@@ -14,7 +14,8 @@ export function programTint(colorHex: string | undefined | null) {
     // The selected border is the accent itself: a 45% mix read as "slightly greyer" next to
     // an unselected pill, which is why users reported the pills as not highlighting.
     border: `color-mix(in srgb, ${hex} 85%, var(--border))`,
-    text: `color-mix(in srgb, ${hex} 72%, var(--fg))`,
+    // 65% keeps small text on `fill` above 4.5:1 for the programs in use (72% was 4.2:1 on Manteca's green).
+    text: `color-mix(in srgb, ${hex} 65%, var(--fg))`,
   };
 }
 

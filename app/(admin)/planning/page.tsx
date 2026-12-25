@@ -10,6 +10,7 @@ import { describeApiError } from "@/lib/api/client";
 import { useMyPrograms, useStaff, useObjectiveAreas } from "@/lib/api/hooks";
 import { isTeachingRole } from "@/lib/staffRoles";
 import { programTint } from "@/lib/programColor";
+import { usePendingSaves } from "@/lib/usePendingSaves";
 import ProgramPills from "../components/ProgramPills";
 import TierFilter, { tierKey, type TierFilterValue } from "../components/TierFilter";
 import { useAuth } from "@/lib/auth/AuthProvider";
@@ -93,6 +94,7 @@ function useSaveQueue() {
       chains.current.delete(key);
       setPending((s) => { const next = new Set(s); next.delete(key); return next; });
     });
+    return tail;
   }, []);
   return { enqueue, pending };
 }
@@ -116,6 +118,7 @@ export default function PlanningPage() {
   const [staffFilter, setStaffFilter] = useState<string>(""); // "" = everyone
   const { user, canManage } = useAuth();
   const { enqueue, pending } = useSaveQueue();
+  const { trackSave, savesDone } = usePendingSaves();
   // What the API last said about each star's plan. A failed save goes back to this, not to what was
   // on screen: with two quick changes that both fail, the screen held the first one, never saved.
   const confirmed = useRef(new Map<string, PerStarPlanDto>());
@@ -138,11 +141,15 @@ export default function PlanningPage() {
 
   useEffect(() => {
     let active = true;
-    planningApi.getPerStar(month, programId ?? undefined)
+    // Leaving a text box saves it, so tapping a program pill right after typing sends both at once.
+    savesDone(month)
+      .then(() => planningApi.getPerStar(month, programId ?? undefined))
       .then((d) => { if (active) { for (const p of d) confirmed.current.set(planKey(p), p); setPlans(d); setLoadedKey(scopeKey); setLoadFailure(null); } })
       .catch((err) => { if (active) setLoadFailure({ key: scopeKey, error: err }); });
-    return () => { active = false; };
-  }, [month, programId, scopeKey, reload]);
+    // Clearing the stamp keeps "there and straight back" on Loading: the old cards could be edited while
+    // they were read again, and that answer then wiped the edit.
+    return () => { active = false; setLoadedKey(""); };
+  }, [month, programId, scopeKey, reload, savesDone]);
 
   function retryLoad() {
     setLoadFailure(null);
@@ -189,7 +196,7 @@ export default function PlanningPage() {
       delete next[plan.participantId];
       return next;
     });
-    enqueue(plan.participantId, async (isLatest) => {
+    trackSave(plan.monthKey, enqueue(plan.participantId, async (isLatest) => {
       try {
         const saved = await planningApi.upsertPerStar({
           participantId: plan.participantId,
@@ -219,7 +226,7 @@ export default function PlanningPage() {
           [plan.participantId]: { month: plan.monthKey, text: describeApiError(err, "Couldn't save that change — it was undone. Try again.") },
         }));
       }
-    });
+    }));
   }
 
   // Plans that pass the status filter — the pool the tier/staff chips count and filter within.
@@ -307,7 +314,7 @@ export default function PlanningPage() {
         </div>
 
         {loading ? (
-          <div style={{ padding: "40px 0", textAlign: "center", color: "var(--fg-tertiary)", fontSize: 13 }}>Loading…</div>
+          <div style={{ padding: "40px 0", textAlign: "center", color: "var(--fg-tertiary)", fontSize: 13 }}>{pending.size > 0 ? "Saving your changes…" : "Loading…"}</div>
         ) : loadError ? (
           <div role="alert" style={{ padding: "40px 0", display: "flex", flexDirection: "column", alignItems: "center", gap: "var(--space-3)", color: "var(--fg-tertiary)", fontSize: 13 }}>
             <span>Couldn&apos;t load plans: {describeApiError(loadError, "check your connection and try again.")}</span>

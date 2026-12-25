@@ -280,19 +280,19 @@ export default function DashboardPage() {
 
   // ── Attendance today by program (real data; replaces the mock weekly chart) ──────
   const chartColumns = useMemo(() => {
-    const by = new Map<string, { name: string; present: number; total: number }>();
+    const by = new Map<string, { name: string; present: number; total: number }>(); // by program id
     roster.forEach((r) => {
-      const cur = by.get(r.programSlug) ?? { name: r.programName, present: 0, total: 0 };
+      const cur = by.get(r.programId) ?? { name: r.programName, present: 0, total: 0 };
       cur.total += 1;
       if (r.status === "Present") cur.present += 1;
-      by.set(r.programSlug, cur);
+      by.set(r.programId, cur);
     });
-    return Array.from(by.entries()).map(([slug, v]) => ({
-      dotClass: slug,
+    return Array.from(by.entries()).map(([programId, v]) => ({
+      color: programTint(progColorById[programId]).accent,
       label: v.name,
       bars: [{ pct: v.total ? Math.round((v.present / v.total) * 100) : 0, day: "Today" }],
     }));
-  }, [roster]);
+  }, [roster, progColorById]);
 
   const dash = (v: React.ReactNode) => (loading ? <Skeleton w={48} h={22} style={{ marginTop: 2 }} /> : v);
 

@@ -253,10 +253,10 @@ export function SessionCard({ card, onOpen }: { card: ScheduledSessionDto; onOpe
         textAlign: "left", cursor: "pointer", border: "0.5px solid var(--border)", background: "var(--surface)",
       }}
     >
-      <div style={{ background: `var(--${card.programSlug}-fill)`, padding: "var(--space-4)", borderBottom: "0.5px solid var(--border)" }}>
+      <div style={{ background: programTint(card.colorHex).fill, padding: "var(--space-4)", borderBottom: "0.5px solid var(--border)" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8, marginBottom: "var(--space-2)" }}>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 15, fontWeight: 600, color: "var(--fg)" }}>
-            <span className={`ss-dot ${card.programSlug}`} />
+            <span className="ss-dot" style={{ background: programTint(card.colorHex).accent }} />
             {card.programName}
           </span>
           <span
@@ -268,7 +268,7 @@ export function SessionCard({ card, onOpen }: { card: ScheduledSessionDto; onOpe
             {st.label}
           </span>
         </div>
-        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 12, color: "var(--fg-secondary)" }}>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 12, color: "var(--fg)" }}>
           {card.timeRange && (
             <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
               <Clock style={{ width: 12, height: 12 }} />{card.timeRange}
@@ -280,7 +280,7 @@ export function SessionCard({ card, onOpen }: { card: ScheduledSessionDto; onOpe
             </span>
           )}
           {card.isAdHoc && (
-            <span style={{ fontSize: 11, color: "var(--fg-tertiary)" }}>Ad-hoc</span>
+            <span style={{ fontSize: 11 }}>Ad-hoc</span>
           )}
           {card.closedReason && <NoClassTag reason={card.closedReason} />}
         </div>
@@ -402,7 +402,7 @@ export function AdHocStarter({
 export function RosterView({
   selected, locked, total, present, absent, marked, rescheduled = 0, notScheduled = 0, canManage = false,
   filter, setFilter, query, setQuery, visibleEntries, loadingRoster,
-  onBack, onMark, onOpenNote, onSubmit, onReopen, submitting, th,
+  onBack, onMark, onOpenNote, onSubmit, onReopen, submitting, savingMarks, th,
 }: {
   selected: SessionRosterDto;
   locked: boolean;
@@ -421,9 +421,11 @@ export function RosterView({
   /** Unlocks a submitted session. Shown to management only (the endpoint is ManagementWrite). */
   onReopen?: () => void;
   submitting: boolean;
+  savingMarks: boolean;
   th: React.CSSProperties;
 }) {
   const pct = (n: number) => (total ? `${Math.round((n / total) * 100)}%` : "0%");
+  const tint = programTint(selected.colorHex);
 
   // By the star's days, never by their mark: a row must not jump away while someone marks down the list.
   const offDayRows = visibleEntries.filter((e) => e.offDay);
@@ -471,17 +473,17 @@ export function RosterView({
       {/* session header */}
       <div
         style={{
-          background: `var(--${selected.programSlug}-fill)`, borderRadius: "var(--r-lg)",
+          background: tint.fill, borderRadius: "var(--r-lg)",
           padding: "var(--space-4)", marginBottom: "var(--space-4)", border: "0.5px solid var(--border)",
         }}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
           <div>
             <h2 style={{ margin: "0 0 4px", fontSize: 17, fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 7 }}>
-              <span className={`ss-dot ${selected.programSlug}`} />
+              <span className="ss-dot" style={{ background: tint.accent }} />
               {selected.programName}
             </h2>
-            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 12, color: "var(--fg-secondary)" }}>
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 12, color: "var(--fg)" }}>
               {selected.timeRange && (
                 <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                   <Clock style={{ width: 12, height: 12 }} />{selected.timeRange}
@@ -513,9 +515,9 @@ export function RosterView({
                       background: "var(--surface)", outline: "none",
                     }}
                   />
-                  {hoursState === "saving" && <span style={{ color: "var(--fg-tertiary)" }}>Saving…</span>}
+                  {hoursState === "saving" && <span>Saving…</span>}
                   {hoursState === "saved" && <span style={{ color: "var(--success-text)" }}>Saved</span>}
-                  {hoursState === "error" && <span style={{ color: "var(--danger)" }}>0–24 only</span>}
+                  {hoursState === "error" && <span style={{ color: "var(--danger-text)" }}>0–24 only</span>}
                 </span>
               )}
             </div>
@@ -615,7 +617,7 @@ export function RosterView({
                 <tr data-mark-row style={{ borderBottom: "0.5px solid var(--border)" }}>
                   <td style={{ padding: "10px 16px" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                      <span className="ss-avatar sm" style={{ background: `var(--${r.programSlug}-fill)`, color: `var(--${r.programSlug})`, border: `0.5px solid var(--${r.programSlug}-border)` }}>
+                      <span className="ss-avatar sm" style={{ background: tint.fill, color: tint.text, border: `0.5px solid ${tint.border}` }}>
                         {r.initials}
                       </span>
                       <div data-mark-name tabIndex={-1} style={{ fontSize: 13, fontWeight: 500 }}>{r.displayName}</div>
@@ -669,7 +671,7 @@ export function RosterView({
           <div style={{ display: "flex", gap: 12, alignItems: "center", fontSize: 13, color: "var(--fg-secondary)" }}>
             <span>{marked} of {total} marked</span>
             {leftOut > 0 && <span>· {leftOut} not here on {weekday}</span>}
-            {!locked && <span style={{ fontSize: 12, color: "var(--fg-tertiary)" }}>· changes save automatically</span>}
+            {!locked && <span style={{ fontSize: 12, color: "var(--fg-tertiary)" }}>· {savingMarks ? "Saving…" : "changes save automatically"}</span>}
           </div>
           {locked ? (
             <span style={{ display: "inline-flex", alignItems: "center", gap: 10, fontSize: 13, color: "var(--success-text, var(--success))" }}>

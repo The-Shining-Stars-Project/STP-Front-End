@@ -34,6 +34,7 @@ import ProgramPills from "../components/ProgramPills";
 import ClassDaysPicker from "../components/ClassDaysPicker";
 import { EmergencyContactsField, EmergencyContactsView, cleanContacts, draftFromContacts } from "../components/EmergencyContactsField";
 import { raisesRenewalAlerts } from "@/lib/starStatus";
+import { programTint } from "@/lib/programColor";
 import ArtsProfileWidget from "./_arts_profile";
 import TrackerWidget from "./_tracker";
 import DocumentsWidget from "./_documents";
@@ -320,7 +321,8 @@ export default function ParticipantProfile({ id }: { id: string }) {
     );
   }
 
-  const slug = detail.programSlug;
+  const tintOf = (programId: string | null) => programTint(programs.find((p) => p.id === programId)?.colorHex);
+  const tint = tintOf(detail.programId);
   const badge = STATUS_BADGE[detail.status];
   const BadgeIcon = badge.icon;
   const reportDue = nextPathwaysReportDue(detail.startDate, detail.programTrack);
@@ -470,13 +472,13 @@ export default function ParticipantProfile({ id }: { id: string }) {
           {/* identity header */}
           <div className="widget">
             <div className="widget-body" style={{ display: "flex", alignItems: "center", gap: 16 }}>
-              <span className="ss-avatar" style={{ width: 52, height: 52, fontSize: 17, background: `var(--${slug}-fill)`, color: `var(--${slug})`, border: `0.5px solid var(--${slug}-border)`, flexShrink: 0 }}>
+              <span className="ss-avatar" style={{ width: 52, height: 52, fontSize: 17, background: tint.fill, color: tint.text, border: `0.5px solid ${tint.border}`, flexShrink: 0 }}>
                 {detail.initials}
               </span>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 17, fontWeight: 500 }}>{detail.displayName}</div>
                 <div style={{ fontSize: 13, color: "var(--fg-secondary)", display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
-                  <span className={`ss-dot ${slug}`} />{detail.programName}
+                  <span className="ss-dot" style={{ background: tint.accent }} />{detail.programName}
                 </div>
               </div>
               <span className={`ss-badge ${badge.cls}`} style={{ flexShrink: 0 }}>
@@ -518,7 +520,7 @@ export default function ParticipantProfile({ id }: { id: string }) {
 
               {field(
                 "Program",
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><span className={`ss-dot ${slug}`} />{detail.programName}</span>,
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><span className="ss-dot" style={{ background: tint.accent }} />{detail.programName}</span>,
                 <ProgramPills
                   programs={programs}
                   value={form.programId || null}
@@ -535,7 +537,7 @@ export default function ParticipantProfile({ id }: { id: string }) {
               {field(
                 "Also enrolled in",
                 detail.secondaryProgramName
-                  ? <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><span className={`ss-dot ${detail.secondaryProgramSlug}`} />{detail.secondaryProgramName}</span>
+                  ? <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><span className="ss-dot" style={{ background: tintOf(detail.secondaryProgramId).accent }} />{detail.secondaryProgramName}</span>
                   : "—",
                 <ProgramPills
                   programs={programs}

@@ -13,7 +13,7 @@ import { useEscapeKey } from "@/lib/useEscapeKey";
 import EmptyState from "../components/EmptyState";
 import ClearMarkButton from "./_clear-mark";
 import { NoteButton, NoteModal, mergeNotes } from "./_components";
-import { FailedMarksBar, useFailedMarks } from "./_failed-marks";
+import { FailedMarksBar, useFailedMarks, useSavingMarks, tapClock } from "./_failed-marks";
 import type {
   AttendanceNoteDto,
   AttendanceStatus,
@@ -52,11 +52,18 @@ const CATEGORIES: { value: EventCategory; label: string }[] = [
   { value: "Event", label: "Event" },
 ];
 
-/** A fresh register that keeps any note saved here while it was on its way. */
-function keepingNotes(fresh: EventRosterDto, current: EventRosterDto): EventRosterDto {
-  const mine = new Map(current.entries.map((e) => [e.recordId, e.notes]));
-  return { ...fresh, entries: fresh.entries.map((e) => ({ ...e, notes: mergeNotes(e.notes, mine.get(e.recordId) ?? []) })) };
+/** A fresh register that keeps any note or mark made here while it was on its way. */
+function keepingMine(fresh: EventRosterDto, current: EventRosterDto | null, newest: (recordId: string, answered: AttendanceStatus) => AttendanceStatus): EventRosterDto {
+  const localNotes = new Map(current?.entries.map((e) => [e.recordId, e.notes]));
+  return {
+    ...fresh,
+    entries: fresh.entries.map((e) => ({
+      ...e, status: newest(e.recordId, e.status), notes: mergeNotes(e.notes, localNotes.get(e.recordId) ?? []),
+    })),
+  };
 }
+
+const OPEN_FAILED = "Couldn't open that event.";
 
 export default function EventsPanel({ canManage }: { canManage: boolean }) {
   const { isAdmin } = useAuth();
@@ -69,8 +76,8 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { failed, markFailed, markSaved, clearFailed } = useFailedMarks();
-  // The last mark still saving for each record; removing a star waits for theirs.
-  const savingMarks = useRef(new Map<string, Promise<void>>());
+  // Marks still on their way to the server; Submit waits for them, and removing a star waits for theirs.
+  const { sendMark, marksDone, newestMarks } = useSavingMarks();
 
   const [selected, setSelected] = useState<EventRosterDto | null>(null);
   const [creating, setCreating] = useState(false);
@@ -80,66 +87,132 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
   /** A star with notes whose removal is waiting for a second yes. */
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
 
+  // Only the latest month and the latest opened event may show; a slow answer for an earlier one is dropped.
+  const eventsSeq = useRef(0);
+  const openSeq = useRef(0);
+
   const loadEvents = useCallback(() => {
+    const seq = ++eventsSeq.current;
     const { from, to } = monthBounds(month);
     setLoading(true);
     setLoadError(null);
     eventsApi.list(from, to)
-      .then(setEvents)
-      .catch(() => setLoadError("Couldn't load events — check the connection and try again."))
-      .finally(() => setLoading(false));
+      .then((list) => { if (seq === eventsSeq.current) setEvents(list); })
+      .catch(() => { if (seq === eventsSeq.current) setLoadError("Couldn't load events — check the connection and try again."); })
+      .finally(() => { if (seq === eventsSeq.current) setLoading(false); });
   }, [month]);
 
-  useEffect(loadEvents, [loadEvents]);
+  // A save bumps this instead of calling loadEvents, which would load the month that was showing when
+  // the button was tapped.
+  const [listVersion, setListVersion] = useState(0);
+  const refreshList = () => setListVersion((n) => n + 1);
+  useEffect(loadEvents, [loadEvents, listVersion]);
 
+  // The event being opened. Tapping it again keeps its number, so whichever answer comes first opens it.
+  const opening = useRef<{ id: string; seq: number } | null>(null);
   function openEvent(id: string) {
+    const last = opening.current?.id === id && opening.current.seq === openSeq.current ? opening.current : null;
+    const seq = last?.seq ?? ++openSeq.current;
+    const mine = { id, seq };
+    opening.current = mine;
     setError(null);
-    eventsApi.roster(id).then(setSelected).catch(() => setError("Couldn't open that event."));
+    const newest = newestMarks();
+    eventsApi.roster(id)
+      .then((r) => {
+        if (seq !== openSeq.current) return;
+        openSeq.current++; // it is open now, so a slower answer to another tap is dropped
+        setError((text) => (text === OPEN_FAILED ? null : text)); // a late failure for another event stays
+        setSelected(keepingMine(r, null, newest));
+      })
+      .catch(() => { if (seq === openSeq.current && opening.current === mine) setError(OPEN_FAILED); });
   }
 
-  function fail(e: unknown, fallback: string) {
-    setError(describeApiError(e, fallback));
+  /**
+   * People can go back and open another event while something saves, so a late message names its event.
+   * Gives that name once the event has been left, and nothing while it is still on screen.
+   */
+  function nameIfLeft({ title, date }: EventRosterDto["event"]) {
+    const seq = openSeq.current;
+    return () => (seq === openSeq.current ? null : `${title}, ${prettyDay(date)}`);
+  }
+  const showError = (event: string | null, text: string) => setError(event ? `${event}: ${text}` : text);
+
+  /** The server's version of the open register, unless the user has since left this event. */
+  async function refreshRegister(eventId: string) {
+    const newest = newestMarks();
+    try {
+      const fresh = await eventsApi.roster(eventId);
+      setSelected((s) => (s?.event.id === eventId ? keepingMine(fresh, s, newest) : s));
+    } catch { /* the register stays as it was; the reason for the refresh is already on screen */ }
   }
 
   function mark(entry: EventRosterDto["entries"][number], status: AttendanceStatus) {
-    if (!selected) return;
+    if (!selected || entry.status === status) return;
     const { recordId } = entry;
     const eventId = selected.event.id;
+    const eventName = nameIfLeft(selected.event);
     const setStatus = (to: AttendanceStatus, onlyIf?: AttendanceStatus) => setSelected((prev) => prev && {
       ...prev,
       entries: prev.entries.map((e) => (e.recordId === recordId && (!onlyIf || e.status === onlyIf) ? { ...e, status: to } : e)),
     });
     // Optimistic, matching the class view — a register is marked at speed.
     setStatus(status);
-    const saving = eventsApi.updateRecord(recordId, { status, siteId: entry.siteId }).then(() => markSaved(recordId), (err: unknown) => {
+    sendMark(recordId, { from: entry.status, to: status }, () => eventsApi.updateRecord(recordId, { status, siteId: entry.siteId }), () => markSaved(recordId), (err, back) => {
       // Put back only this tap's own mark, and say which star and why.
-      setStatus(entry.status, status);
-      markFailed(recordId, entry.participantName, describeApiError(err, "Mark them again."));
-      // Then take the server's version, unless the user has since left this event.
-      eventsApi.roster(eventId).then((r) => setSelected((s) => (s?.event.id === eventId ? keepingNotes(r, s) : s))).catch(() => {});
+      setStatus(back, status);
+      const left = eventName();
+      markFailed(recordId, left ? `${entry.participantName} (${left})` : entry.participantName, describeApiError(err, "Mark them again."));
+      void refreshRegister(eventId);
     });
-    savingMarks.current.set(recordId, saving);
-    void saving.then(() => { if (savingMarks.current.get(recordId) === saving) savingMarks.current.delete(recordId); });
   }
 
-  async function submit() {
+  type EventAction = "submit" | "reopen" | "delete";
+  /** The Submit, Reopen or Delete that is running, and for which event. That event's buttons wait. */
+  const [running, setRunning] = useState<{ id: string; action: EventAction } | null>(null);
+
+  /** Runs one of those. `act` returns a reason when it stopped by itself, or nothing when it worked. */
+  async function runOnEvent(action: EventAction, act: (id: string) => Promise<string | void>, done: (id: string) => void) {
     if (!selected) return;
+    const { id } = selected.event;
+    const eventName = nameIfLeft(selected.event);
+    const mine = { id, action };
+    setError(null);
+    setRunning(mine);
     try {
-      await eventsApi.submit(selected.event.id);
-      openEvent(selected.event.id);
-      loadEvents();
-    } catch (e) { fail(e, "Couldn't submit this event."); }
+      const stopped = await act(id);
+      if (stopped) { showError(eventName(), stopped); return; }
+      done(id);
+      refreshList();
+    } catch (e) {
+      showError(eventName(), describeApiError(e, `Couldn't ${action} this event.`));
+    } finally {
+      setRunning((r) => (r === mine ? null : r));
+    }
   }
+
+  // Reopen appears where Submit was, and the other way round, so the second half of a double-tap would undo it.
+  const statusChangedAt = useRef(-Infinity);
+  const justChanged = (tap: { timeStamp: number }) => tap.timeStamp - statusChangedAt.current < 500;
+
+  /** Shows a finished Submit or Reopen at once, then reads the register again for the rest. */
+  function showStatus(id: string, status: "Open" | "Submitted") {
+    statusChangedAt.current = tapClock();
+    setSelected((s) => (s?.event.id === id
+      ? { ...s, event: { ...s.event, status }, entries: s.entries.map((e) => ({ ...e, canMark: status === "Open" })) }
+      : s));
+    void refreshRegister(id);
+  }
+
+  const submit = (tap: { timeStamp: number }) => !justChanged(tap) && runOnEvent("submit", async (id) => {
+    const unsaved = await marksDone();
+    // A mark that failed just now went back to what it was before, and that must not be locked in.
+    const lost = (selected?.entries ?? []).filter((e) => unsaved.has(e.recordId)).map((e) => e.participantName);
+    if (lost.length > 0) return `Not submitted. The mark for ${lost.join(", ")} didn't save. Mark ${lost.length === 1 ? "that star" : "those stars"} again, then submit.`;
+    await eventsApi.submit(id);
+  }, (id) => showStatus(id, "Submitted"));
 
   // "Hit submit too early": management can reopen, fix marks, and submit again.
-  async function reopen() {
-    if (!selected) return;
-    try {
-      await eventsApi.reopen(selected.event.id);
-      openEvent(selected.event.id);
-      loadEvents();
-    } catch (e) { fail(e, "Couldn't reopen this event."); }
-  }
+  const reopen = (tap: { timeStamp: number }) => !justChanged(tap) && runOnEvent("reopen", async (id) => { await eventsApi.reopen(id); }, (id) => showStatus(id, "Open"));
 
   /** Is this the second half of a double-tap? The button that confirms appears where the first one was. */
   const lastRemoveTap = useRef(-Infinity);
@@ -150,16 +223,22 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
   }
 
   // Two-click delete for an event that should not exist. Admin only; erases its marks and notes.
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  // Holds the event's id, so a first tap on one event can never confirm another.
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   async function deleteEvent(tap: { timeStamp: number }) {
     if (!selected || isDoubleTap(tap)) return;
-    if (!confirmDelete) { setConfirmDelete(true); return; }
-    try {
-      await eventsApi.remove(selected.event.id);
-      setConfirmDelete(false);
-      setSelected(null);
-      loadEvents();
-    } catch (e) { setConfirmDelete(false); fail(e, "Couldn't delete this event."); }
+    if (confirmDelete !== selected.event.id) { setConfirmDelete(selected.event.id); return; }
+    const { id } = selected.event;
+    await runOnEvent("delete", async () => { await eventsApi.remove(id); }, () => setSelected((s) => (s?.event.id === id ? null : s)));
+    setConfirmDelete((armed) => (armed === id ? null : armed));
+  }
+
+  /** Adds the picked stars. Throws, so the box can stay open with what was picked. */
+  async function addStars(eventId: string, stars: { participantIds: string[]; siteId: string | null }) {
+    const newest = newestMarks();
+    const roster = await eventsApi.addParticipants(eventId, stars);
+    setSelected((s) => (s?.event.id === eventId ? keepingMine(roster, s, newest) : s));
+    setAdding(false);
   }
 
   /** Notes only: a mark that is still saving must keep showing what was tapped. */
@@ -177,20 +256,21 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
     // Their notes would go with them, so the first tap asks.
     if (notes.length > 0 && confirmRemove !== recordId) { setConfirmRemove(recordId); return; }
     const eventId = selected.event.id;
+    const eventName = nameIfLeft(selected.event);
     setConfirmRemove(null);
     setRemoving(true);
     try {
       // "Clear, then remove" in quick succession: the API refuses a star whose clear hasn't landed.
-      await savingMarks.current.get(recordId);
+      await marksDone(recordId);
       await eventsApi.removeParticipant(eventId, participantId, notes.length);
       setError(null);
       setSelected((s) => (s?.event.id === eventId ? { ...s, entries: s.entries.filter((e) => e.recordId !== recordId) } : s));
     } catch (e) {
-      fail(e, "Couldn't remove that star.");
+      showError(eventName(), describeApiError(e, "Couldn't remove that star."));
       // A note added on another device is why the API refuses, and the next tap must ask about it.
-      await eventsApi.roster(eventId).then((r) => setSelected((s) => (s?.event.id === eventId ? keepingNotes(r, s) : s))).catch(() => {});
+      await refreshRegister(eventId);
     } finally {
-      rowsMovedAt.current = performance.now();
+      rowsMovedAt.current = tapClock();
       setRemoving(false);
     }
   }
@@ -199,6 +279,7 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
   if (selected) {
     const ev = selected.event;
     const locked = ev.status === "Submitted";
+    const busy = running?.id === ev.id ? running.action : null;
     const noteEntry = selected.entries.find((e) => e.recordId === noteFor);
     const noteCount = selected.entries.reduce((n, e) => n + e.notes.length, 0);
     return (
@@ -207,7 +288,7 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
         {error && <ErrorBar text={error} onClose={() => setError(null)} />}
 
         <button type="button" className="ss-btn" style={{ marginBottom: "var(--space-3)" }}
-          onClick={() => { setSelected(null); setConfirmDelete(false); setConfirmRemove(null); clearFailed(); loadEvents(); }}>
+          onClick={() => { openSeq.current++; setSelected(null); setConfirmDelete(null); setConfirmRemove(null); clearFailed(); refreshList(); }}>
           ← All events
         </button>
 
@@ -228,22 +309,22 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
                   <button type="button" className="ss-btn" onClick={() => setAdding(true)}>
                     <Plus className="ss-btn-icon" />Add stars
                   </button>
-                  <button type="button" className="ss-btn ss-btn-primary" onClick={submit}>
-                    <Check className="ss-btn-icon" />Submit
+                  <button type="button" className="ss-btn ss-btn-primary" onClick={submit} disabled={busy !== null}>
+                    <Check className="ss-btn-icon" />{busy === "submit" ? "Submitting…" : "Submit"}
                   </button>
                 </>
               )}
               {locked && <span className="ss-chip is-active">Submitted</span>}
               {locked && canManage && (
-                <button type="button" className="ss-btn" onClick={reopen} title="Reopen to correct attendance, then submit again">
+                <button type="button" className="ss-btn" onClick={reopen} disabled={busy !== null} title="Reopen to correct attendance, then submit again">
                   <RotateCcw className="ss-btn-icon" />Reopen
                 </button>
               )}
               {isAdmin && (
-                <button type="button" className="ss-btn" onClick={deleteEvent}
+                <button type="button" className="ss-btn" onClick={deleteEvent} disabled={busy !== null}
                   title="Delete this event, its attendance marks and its notes"
-                  style={confirmDelete ? { background: "var(--danger)", color: "#fff", borderColor: "var(--danger)" } : { color: "var(--danger)" }}>
-                  <Trash2 className="ss-btn-icon" />{!confirmDelete ? "Delete event" : noteCount === 0 ? "Confirm delete" : `Confirm delete (and ${noteCount} note${noteCount === 1 ? "" : "s"})`}
+                  style={confirmDelete === ev.id ? { background: "var(--danger)", color: "#fff", borderColor: "var(--danger)" } : { color: "var(--danger)" }}>
+                  <Trash2 className="ss-btn-icon" />{busy === "delete" ? "Deleting…" : confirmDelete !== ev.id ? "Delete event" : noteCount === 0 ? "Confirm delete" : `Confirm delete (and ${noteCount} note${noteCount === 1 ? "" : "s"})`}
                 </button>
               )}
             </span>
@@ -341,7 +422,7 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
             eventId={ev.id}
             sites={ev.sites}
             onClose={() => setAdding(false)}
-            onAdded={(roster) => { setSelected(roster); setAdding(false); }}
+            onAdd={(stars) => addStars(ev.id, stars)}
             onError={(msg) => setError(msg)}
           />
         )}
@@ -357,11 +438,11 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
       {error && <ErrorBar text={error} onClose={() => setError(null)} />}
 
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: "var(--space-3)", flexWrap: "wrap" }}>
-        <input type="month" value={month} onChange={(e) => setMonth(e.target.value)}
+        <input type="month" value={month} onChange={(e) => { openSeq.current++; setMonth(e.target.value); }}
           aria-label="Month"
           style={{ border: "0.5px solid var(--border-hover)", borderRadius: "var(--r-md)", padding: "6px 8px", fontSize: 12, color: "var(--fg)", background: "var(--surface)", outline: "none" }} />
         {canManage && (
-          <button type="button" className="ss-btn ss-btn-primary" style={{ marginLeft: "auto" }} onClick={() => setCreating(true)}>
+          <button type="button" className="ss-btn ss-btn-primary" style={{ marginLeft: "auto" }} onClick={() => { openSeq.current++; setCreating(true); }}>
             <Plus className="ss-btn-icon" />New event
           </button>
         )}
@@ -403,7 +484,7 @@ export default function EventsPanel({ canManage }: { canManage: boolean }) {
         <EventFormModal
           sites={sites}
           onClose={() => setCreating(false)}
-          onCreated={() => { setCreating(false); loadEvents(); }}
+          onCreated={() => { setCreating(false); refreshList(); }}
           onError={(msg) => setError(msg)}
         />
       )}
@@ -501,7 +582,7 @@ function EventFormModal({
   const [venue, setVenue] = useState("");
   const [siteIds, setSiteIds] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
-  useEscapeKey(onClose);
+  useEscapeKey(onClose, !saving);
 
   async function save() {
     if (!title.trim()) return;
@@ -519,7 +600,7 @@ function EventFormModal({
   }
 
   return (
-    <Modal label="New production or event" onClose={onClose}>
+    <Modal label="New production or event" onClose={onClose} saving={saving}>
       <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)", padding: "var(--space-4)" }}>
         <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <span className="ss-label">Title</span>
@@ -577,12 +658,12 @@ function EventFormModal({
 }
 
 function AddStarsModal({
-  eventId, sites, onClose, onAdded, onError,
+  eventId, sites, onClose, onAdd, onError,
 }: {
   eventId: string;
   sites: { id: string; name: string }[];
   onClose: () => void;
-  onAdded: (roster: EventRosterDto) => void;
+  onAdd: (stars: { participantIds: string[]; siteId: string | null }) => Promise<void>;
   onError: (msg: string) => void;
 }) {
   const [candidates, setCandidates] = useState<EventCandidateDto[]>([]);
@@ -590,7 +671,7 @@ function AddStarsModal({
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [siteId, setSiteId] = useState<string>("");
   const [saving, setSaving] = useState(false);
-  useEscapeKey(onClose);
+  useEscapeKey(onClose, !saving);
 
   useEffect(() => {
     eventsApi.candidates(eventId).then(setCandidates).catch(() => setCandidates([]));
@@ -605,11 +686,7 @@ function AddStarsModal({
     if (picked.size === 0) return;
     setSaving(true);
     try {
-      const roster = await eventsApi.addParticipants(eventId, {
-        participantIds: [...picked],
-        siteId: siteId || null,
-      });
-      onAdded(roster);
+      await onAdd({ participantIds: [...picked], siteId: siteId || null });
     } catch (e) {
       onError(e instanceof ApiError && e.detail ? e.detail : "Couldn't add those stars.");
       setSaving(false);
@@ -617,7 +694,7 @@ function AddStarsModal({
   }
 
   return (
-    <Modal label="Add stars to this event" onClose={onClose}>
+    <Modal label="Add stars to this event" onClose={onClose} saving={saving}>
       <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)", padding: "var(--space-4)", minHeight: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, border: "0.5px solid var(--border-hover)", borderRadius: "var(--r-md)", padding: "6px 10px" }}>
           <Search style={{ width: 14, height: 14, color: "var(--fg-tertiary)" }} />
@@ -674,7 +751,8 @@ function AddStarsModal({
   );
 }
 
-function Modal({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
+/** `saving` keeps the box open until the save is answered, so a late answer can't land on another screen. */
+function Modal({ label, onClose, saving, children }: { label: string; onClose: () => void; saving: boolean; children: React.ReactNode }) {
   return (
     <div style={{ position: "fixed", inset: 0, background: "rgba(43,42,38,.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 200, padding: "var(--space-4)" }}
      >
@@ -682,8 +760,8 @@ function Modal({ label, onClose, children }: { label: string; onClose: () => voi
         style={{ background: "var(--surface)", borderRadius: "var(--r-lg)", width: "min(520px, 100%)", display: "flex", flexDirection: "column", border: "0.5px solid var(--border-hover)", maxHeight: "90vh" }}>
         <div style={{ display: "flex", alignItems: "center", padding: "var(--space-3) var(--space-4)", borderBottom: "0.5px solid var(--border)" }}>
           <h3 style={{ margin: 0, fontSize: "var(--fs-h3)", fontWeight: "var(--w-medium)" }}>{label}</h3>
-          <button type="button" onClick={onClose} aria-label="Close"
-            style={{ marginLeft: "auto", border: "none", background: "none", cursor: "pointer", color: "var(--fg-secondary)", display: "inline-flex" }}>
+          <button type="button" onClick={onClose} disabled={saving} aria-label="Close"
+            style={{ marginLeft: "auto", border: "none", background: "none", cursor: saving ? "not-allowed" : "pointer", opacity: saving ? 0.45 : 1, color: "var(--fg-secondary)", display: "inline-flex" }}>
             <X style={{ width: 16, height: 16 }} />
           </button>
         </div>

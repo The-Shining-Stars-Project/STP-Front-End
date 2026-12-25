@@ -14,6 +14,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { usePrograms, useReferenceLists } from "@/lib/api/hooks";
+import { programTint } from "@/lib/programColor";
 import SitesEditor from "./_sites";
 import type { ProgramSummaryDto, ReferenceListsDto } from "@/lib/types/api";
 
@@ -127,7 +128,7 @@ export default function SettingsPage() {
                 <ChipRow icon={<Drama style={{ width: 12, height: 12 }} />} label="Programs">
                   {programs.length ? programs.map((p) => (
                     <span key={p.id} className="ss-chip ss-chip--static">
-                      <span className={`ss-dot ${p.slug}`} />{p.name}
+                      <span className="ss-dot" style={{ background: programTint(p.colorHex).accent }} />{p.name}
                     </span>
                   )) : <span className="ss-meta" style={{ color: "var(--fg-tertiary)" }}>None yet</span>}
                 </ChipRow>

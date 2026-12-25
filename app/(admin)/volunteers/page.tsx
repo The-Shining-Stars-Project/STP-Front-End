@@ -7,6 +7,7 @@ import { useVolunteers, usePrograms, queryKeys } from "@/lib/api/hooks";
 import { volunteersApi } from "@/lib/api/volunteers";
 import { ApiError, describeApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
+import { programTint } from "@/lib/programColor";
 import LoadError from "@/app/components/LoadError";
 import { Skeleton } from "../components/Skeleton";
 import ProgramPills from "../components/ProgramPills";
@@ -129,11 +130,13 @@ export default function VolunteersPage() {
                       {data.length === 0 ? "No volunteers yet — add one to get started." : "No volunteers match the current filters."}
                     </td>
                   </tr>
-                ) : filtered.map((v) => (
+                ) : filtered.map((v) => {
+                  const tint = programTint(programs.find((p) => p.id === v.programId)?.colorHex);
+                  return (
                   <tr key={v.id}>
                     <td>
                       <div className="cell-student">
-                        <span className="ss-avatar sm" style={{ background: `var(--${v.programSlug}-fill)`, color: `var(--${v.programSlug})`, border: `0.5px solid var(--${v.programSlug}-border)` }}>
+                        <span className="ss-avatar sm" style={{ background: tint.fill, color: tint.text, border: `0.5px solid ${tint.border}` }}>
                           {v.initials}
                         </span>
                         <div><span className="nm">{v.fullName}</span></div>
@@ -141,7 +144,7 @@ export default function VolunteersPage() {
                     </td>
                     <td>
                       <span className="cell-prog">
-                        <span className={`ss-dot ${v.programSlug}`} />
+                        <span className="ss-dot" style={{ background: tint.accent }} />
                         {v.programName}
                       </span>
                     </td>
@@ -165,7 +168,8 @@ export default function VolunteersPage() {
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

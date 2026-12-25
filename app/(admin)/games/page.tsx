@@ -7,6 +7,7 @@ import { gamesApi } from "@/lib/api/games";
 import { describeApiError } from "@/lib/api/client";
 import { useObjectiveAreas, usePrograms } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth/AuthProvider";
+import { programTint } from "@/lib/programColor";
 import GameEditorModal from "./_editor";
 import type {
   GameSummaryDto,
@@ -96,7 +97,9 @@ export default function GamesLibraryPage() {
   }, [query]);
 
   // Re-query whenever a filter changes — exercises the server-side filter.
+  // Only the latest filters may show: the answer to an earlier choice can arrive last.
   useEffect(() => {
+    let active = true;
     setLoading(true);
     gamesApi
       .list({
@@ -106,9 +109,10 @@ export default function GamesLibraryPage() {
         q: debouncedQuery || undefined,
         programId: programId ?? undefined,
       })
-      .then((g) => { setGames(g); setError(null); })
-      .catch((e: unknown) => setError(describeApiError(e, "Check your connection and try again.")))
-      .finally(() => setLoading(false));
+      .then((g) => { if (active) { setGames(g); setError(null); } })
+      .catch((e: unknown) => { if (active) setError(describeApiError(e, "Check your connection and try again.")); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [areaId, tier, category, programId, debouncedQuery, reload]);
 
   async function openGame(game: GameSummaryDto) {
@@ -246,11 +250,16 @@ export default function GamesLibraryPage() {
             <span style={{ width: 1, height: 20, background: "var(--border-strong)", margin: "0 6px" }} />
             <span className="ss-label" style={{ color: "var(--fg-tertiary)", marginRight: 2 }}>Program</span>
             <button type="button" className={`ss-chip${programId === null ? " is-active" : ""}`} style={{ cursor: "pointer" }} onClick={() => setProgramId(null)}>All</button>
-            {programs.map((p) => (
-              <button key={p.id} type="button" className={`ss-chip${programId === p.id ? ` is-active ${p.slug}` : ""}`} style={{ cursor: "pointer" }} onClick={() => setProgramId(programId === p.id ? null : p.id)}>
-                <span className={`ss-dot ${p.slug}`} />{p.name}
-              </button>
-            ))}
+            {programs.map((p) => {
+              const on = programId === p.id;
+              const t = programTint(p.colorHex);
+              return (
+                <button key={p.id} type="button" className={`ss-chip${on ? " is-active" : ""}`} onClick={() => setProgramId(on ? null : p.id)}
+                  style={{ cursor: "pointer", ...(on && { background: t.fill, color: t.text, borderColor: t.border }) }}>
+                  <span className="ss-dot" style={{ background: t.accent }} />{p.name}
+                </button>
+              );
+            })}
             {activeFilters > 0 && (
               <button type="button" onClick={clearFilters} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--primary)", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 3, marginLeft: 4 }}>
                 <X style={{ width: 12, height: 12 }} />Clear

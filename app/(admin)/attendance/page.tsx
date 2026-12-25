@@ -31,7 +31,9 @@ import {
 } from "./_components";
 import EmptyState from "../components/EmptyState";
 import EventsPanel from "./_events";
-import { FailedMarksBar, useFailedMarks } from "./_failed-marks";
+import { FailedMarksBar, useFailedMarks, useSavingMarks, tapClock } from "./_failed-marks";
+
+const OPEN_FAILED = "Couldn't open that session. Try again.";
 
 export default function AttendancePage() {
   const { isAdmin, canManage } = useAuth();
@@ -55,7 +57,7 @@ export default function AttendancePage() {
   const [error, setError] = useState<string | null>(null);
   const { failed, markFailed, markSaved, clearFailed } = useFailedMarks();
   // Marks still on their way to the server; Submit waits for them.
-  const savingMarks = useRef(new Set<Promise<void>>());
+  const { sendMark, marksDone, newestMarks, savingMarks } = useSavingMarks();
 
   // note modal
   const [noteFor, setNoteFor] = useState<string | null>(null);
@@ -66,9 +68,16 @@ export default function AttendancePage() {
   const [refreshingNotes, setRefreshingNotes] = useState(false);
   // Only the latest note-box refetch may update its spinner and error.
   const noteRefreshSeq = useRef(0);
+  // Only the latest class list and the latest opened class may show: typing a date asks for several
+  // days on the way, and a slow answer for one of those must not replace the day that was picked.
+  const cardsSeq = useRef(0);
+  const openSeq = useRef(0);
+  // The class being opened, and the newest request for it. `newest` was read before the request was sent.
+  const opening = useRef<{ key: string; seq: number; at: number; newest: ReturnType<typeof newestMarks>; request: Promise<SessionRosterDto> } | null>(null);
 
   // submit
-  const [submitting, setSubmitting] = useState(false);
+  /** The class a Submit or Reopen is running for. Another class opened meanwhile has its own buttons. */
+  const [submittingId, setSubmittingId] = useState<string | null>(null);
 
   // Escape closes the note modal (#41)
   useEscapeKey(() => setNoteFor(null), noteFor !== null && !savingNote);
@@ -80,20 +89,26 @@ export default function AttendancePage() {
   const [adhocOpen, setAdhocOpen] = useState(false);
 
   const loadCards = useCallback((d: string) => {
+    const seq = ++cardsSeq.current;
     setLoadingCards(true);
     setCardsError(null);
     attendanceApi.getScheduled(d)
-      .then(setCards)
+      .then((c) => { if (seq === cardsSeq.current) setCards(c); })
       .catch((e: unknown) => {
+        if (seq !== cardsSeq.current) return;
         setCards([]);
         setCardsError(e instanceof ApiError && e.detail ? e.detail : "Couldn't load sessions — the server may be unreachable.");
       })
-      .finally(() => setLoadingCards(false));
+      .finally(() => { if (seq === cardsSeq.current) setLoadingCards(false); });
   }, []);
 
-  useEffect(() => { loadCards(date); }, [date, loadCards]);
+  // Goes up when a Submit or Reopen finishes after its class was left: the list on screen was read before it.
+  const [cardsVersion, setCardsVersion] = useState(0);
+  useEffect(() => { loadCards(date); }, [date, loadCards, cardsVersion]);
 
   function changeDate(d: string) {
+    openSeq.current++; // a class still opening belongs to the day being left
+    setLoadingRoster(false);
     setSelected(null);
     setError(null);
     clearFailed();
@@ -102,27 +117,43 @@ export default function AttendancePage() {
   }
 
   async function openSession(programId: string) {
+    // Tapping the class that is already opening keeps its number, so whichever answer comes first opens it.
+    const key = `${programId}|${date}`;
+    const last = opening.current?.key === key && opening.current.seq === openSeq.current ? opening.current : null;
+    const seq = last?.seq ?? ++openSeq.current;
     setError(null);
     clearFailed();
     setLoadingRoster(true);
     setFilter("all");
     setQuery("");
+    // A double-tap shares one request: two at once would both try to create the class, and the one that
+    // lost came back as an error. A later tap is somebody trying again, so it sends its own.
+    // POST: opening a session is a write (creates it if needed) — see #23.
+    const at = tapClock();
+    const mine = last && at - last.at < 2000 ? last
+      : { key, seq, at, newest: newestMarks(), request: attendanceApi.openProgramSession(programId, date) };
+    opening.current = mine;
     try {
-      // POST: opening a session is a write (creates it if needed) — see #23.
-      const roster = await attendanceApi.openProgramSession(programId, date);
-      setSelected(roster);
+      const roster = await mine.request;
+      if (seq !== openSeq.current) return;
+      openSeq.current++; // it is open now, so a slower answer to another tap is dropped
+      setError((text) => (text === OPEN_FAILED ? null : text)); // a late Submit failure for another class stays
+      setLoadingRoster(false);
+      setSelected({ ...roster, entries: roster.entries.map((e) => ({ ...e, status: mine.newest(e.recordId, e.status) })) });
     } catch (e) {
+      if (seq !== openSeq.current || opening.current !== mine) return;
+      opening.current = null;
+      setLoadingRoster(false);
       if (e instanceof ApiError && e.status === 403) {
         setError("You're not assigned to that program.");
       } else {
-        setError("Couldn't open that session. Try again.");
+        setError(OPEN_FAILED);
       }
-    } finally {
-      setLoadingRoster(false);
     }
   }
 
   function backToList() {
+    openSeq.current++; // so a Submit or Reopen still on its way knows this class has been left
     setSelected(null);
     setError(null);
     clearFailed();
@@ -135,6 +166,7 @@ export default function AttendancePage() {
   // Not scheduled into a blank when the star's days have changed since.
   const refreshSelected = useCallback(async (reason: "marks" | "notes" | "submit" = "marks") => {
     if (!selected) return null;
+    const newest = newestMarks();
     const roster = await (reason === "submit" ? attendanceApi.recheckBeforeSubmit : attendanceApi.getProgramSession)(selected.programId, date);
     setSelected((s) => {
       // A late response must not reopen a roster the user has since left.
@@ -152,13 +184,15 @@ export default function AttendancePage() {
       const localNotes = new Map(s.entries.map((e) => [e.recordId, e.notes]));
       return {
         ...roster,
-        entries: roster.entries.map((e) => ({ ...e, notes: mergeNotes(e.notes, localNotes.get(e.recordId) ?? []) })),
+        entries: roster.entries.map((e) => ({
+          ...e, status: newest(e.recordId, e.status), notes: mergeNotes(e.notes, localNotes.get(e.recordId) ?? []),
+        })),
       };
     });
     return roster;
-  }, [selected, date]);
+  }, [selected, date, newestMarks]);
 
-  async function mark(recordId: string, target: AttendanceStatus) {
+  function mark(recordId: string, target: AttendanceStatus) {
     if (!selected || selected.status === "submitted") return;
     const entry = selected.entries.find((e) => e.recordId === recordId);
     if (!entry) return;
@@ -172,21 +206,20 @@ export default function AttendancePage() {
     setSelected((s) =>
       s ? { ...s, entries: s.entries.map((e) => (e.recordId === recordId ? { ...e, status: next } : e)) } : s
     );
-    const saving = attendanceApi.updateRecord(recordId, { status: next }).then(() => markSaved(recordId), (e: unknown) => {
-      // Put back only this tap's own mark. A slow failure can land after a newer mark or a Clear.
+    const seq = openSeq.current;
+    sendMark(recordId, { from: prev, to: next }, () => attendanceApi.updateRecord(recordId, { status: next }), () => markSaved(recordId), (e, back) => {
+      // Put back only this tap's own mark.
       setSelected((s) =>
-        s ? { ...s, entries: s.entries.map((en) => (en.recordId === recordId && en.status === next ? { ...en, status: prev } : en)) } : s
+        s ? { ...s, entries: s.entries.map((en) => (en.recordId === recordId && en.status === next ? { ...en, status: back } : en)) } : s
       );
       const conflict = e instanceof ApiError && e.status === 409;
       // Say which star and why, or it looks like the button did nothing. 409 = submitted-and-locked
-      // or an edit collision (#26); the API's message says which.
-      markFailed(recordId, entry.displayName, describeApiError(e, conflict ? "This session was submitted and is now locked." : "Mark them again."));
+      // or an edit collision (#26); the API's message says which. Once they have moved on, say which class too.
+      const who = seq === openSeq.current ? entry.displayName : `${entry.displayName} (${selected.programName}, ${prettyDate(date)})`;
+      markFailed(recordId, who, describeApiError(e, conflict ? "This session was submitted and is now locked." : "Mark them again."));
       // The message above is what matters; a failed refresh leaves the roster as it was.
       if (conflict) refreshSelected().catch(() => {});
     });
-    savingMarks.current.add(saving);
-    await saving;
-    savingMarks.current.delete(saving);
   }
 
   function openNote(recordId: string) {
@@ -226,6 +259,22 @@ export default function AttendancePage() {
     }
   }
 
+  /**
+   * The error line for a Submit or Reopen that is still on its way. Once they have moved on to another
+   * class or day, a failure has to name the class it is about, and a success only refreshes the list.
+   */
+  function reportFor({ programName }: SessionRosterDto, whatFailed: string) {
+    const seq = openSeq.current;
+    return (text: string | null, prefix = "") => {
+      if (seq === openSeq.current) setError(text && prefix + text);
+      else if (text) setError(`${programName}, ${prettyDate(date)} ${whatFailed}. ${text}`);
+      else setCardsVersion((n) => n + 1);
+    };
+  }
+
+  /** Ends the wait on one class's buttons, unless another class has started one since. */
+  const doneSubmitting = (sessionId: string) => setSubmittingId((id) => (id === sessionId ? null : id));
+
   // Any assigned teacher can submit, and can reopen within 7 days (client, Oct 2026); after
   // that a coordinator or admin has to.
   async function submit() {
@@ -233,23 +282,30 @@ export default function AttendancePage() {
     if (!window.confirm(
       `Submit attendance for ${selected.programName}, ${prettyDate(date)}? Marks lock after submitting. You can reopen it within 7 days; after that, ask a coordinator.`
     )) return;
-    setSubmitting(true);
+    const say = reportFor(selected, "was not submitted");
+    setSubmittingId(selected.sessionId);
     try {
       // Read the roster again first: a coordinator may have cleared a mark from another device since
       // this page loaded, and submitting would lock that star in with no mark.
-      await Promise.all(savingMarks.current);
+      const unsaved = await marksDone();
+      // A mark that failed just now went back to what it was before, and that must not be locked in.
+      const lost = selected.entries.filter((e) => unsaved.has(e.recordId)).map((e) => e.displayName);
+      if (lost.length > 0) {
+        say(`The mark for ${lost.join(", ")} didn't save. Mark ${lost.length === 1 ? "that star" : "those stars"} again, then submit.`, "Not submitted. ");
+        return;
+      }
       const blank = (await refreshSelected("submit"))?.entries.filter((e) => e.status === "Unmarked") ?? [];
       if (blank.length > 0) {
-        setError(`Not submitted: ${blank.map((e) => e.displayName).join(", ")} ${blank.length === 1 ? "has" : "have"} no mark. Mark ${blank.length === 1 ? "that star" : "those stars"}, then submit.`);
+        say(`${blank.map((e) => e.displayName).join(", ")} ${blank.length === 1 ? "has" : "have"} no mark. Mark ${blank.length === 1 ? "that star" : "those stars"}, then submit.`, "Not submitted: ");
         return;
       }
       await attendanceApi.submitSession(selected.sessionId);
-      setSelected((s) => (s ? { ...s, status: "submitted" } : s));
-      setError(null);
+      setSelected((s) => (s?.sessionId === selected.sessionId ? { ...s, status: "submitted" } : s));
+      say(null);
     } catch (e) {
-      setError(describeApiError(e, "Couldn't submit attendance. Try again."));
+      say(describeApiError(e, "Couldn't submit attendance. Try again."));
     } finally {
-      setSubmitting(false);
+      doneSubmitting(selected.sessionId);
     }
   }
 
@@ -259,22 +315,23 @@ export default function AttendancePage() {
   async function reopen() {
     if (!selected) return;
     if (!window.confirm("Reopen this session for edits? The change is recorded in the audit log.")) return;
-    setSubmitting(true);
+    const say = reportFor(selected, "was not reopened");
+    setSubmittingId(selected.sessionId);
     try {
       await attendanceApi.reopenSession(selected.sessionId);
-      setSelected((s) => (s ? { ...s, status: "open", submittedAt: null } : s));
-      setError(null);
+      setSelected((s) => (s?.sessionId === selected.sessionId ? { ...s, status: "open", submittedAt: null } : s));
+      say(null);
     } catch (e) {
       // A 403 with a message is the teacher window ("more than 7 days old — ask a coordinator")
       // and describeApiError shows it as-is. A bare 403 is program scope: the caller isn't
       // assigned to this program.
-      setError(
+      say(
         e instanceof ApiError && e.status === 403 && !e.detail
           ? "Only staff assigned to this program can reopen this session."
           : describeApiError(e, "Couldn't reopen the session. Try again.")
       );
     } finally {
-      setSubmitting(false);
+      doneSubmitting(selected.sessionId);
     }
   }
 
@@ -406,7 +463,8 @@ export default function AttendancePage() {
               onOpenNote={openNote}
               onSubmit={submit}
               onReopen={reopen}
-              submitting={submitting}
+              submitting={submittingId === selected.sessionId}
+              savingMarks={savingMarks}
               th={th}
             />
           ) : (

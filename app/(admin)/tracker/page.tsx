@@ -1,8 +1,8 @@
 "use client";
 
-import { localMonthKey } from "@/lib/format";
+import { localMonthKey, monthLabel } from "@/lib/format";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { PenLine, Check, X, AlertTriangle } from "lucide-react";
 import { useMyPrograms, useParticipants, useObjectiveAreas, useStaff } from "@/lib/api/hooks";
@@ -13,6 +13,8 @@ import TierFilter, { tierKey, type TierFilterValue } from "../components/TierFil
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { isTeachingRole } from "@/lib/staffRoles";
 import { programTint } from "@/lib/programColor";
+import { withPick, withoutSent, type ScoreDraft } from "@/lib/scoreDraft";
+import { usePendingSaves } from "@/lib/usePendingSaves";
 import { Skeleton } from "../components/Skeleton";
 import ProgramPills from "../components/ProgramPills";
 import StarStatusFilter, { DEFAULT_STAR_STATUS_FILTER, starStatusMatches, type StarStatusFilterValue } from "../components/StarStatusFilter";
@@ -240,17 +242,23 @@ export default function WeeklyDataPage() {
   const dataKey = `${programKey}|${month}`;
   const loading = (programKey !== "" && loadedKey !== dataKey) || (filtersWaiting && !assignmentsError);
 
+  // Goes up each time a month or program is opened. Scores and focus skills are kept without their month,
+  // so a save that finishes after that must not touch them; opening a month waits for its own saves.
+  const visit = useRef(0);
+  const { trackSave, savesDone } = usePendingSaves();
+
   useEffect(() => {
+    visit.current++;
     if (!programKey) return;
     let active = true;
     const ids = programKey.split(",");
-    Promise.all(ids.map(async (pid) => {
+    savesDone(month).then(() => Promise.all(ids.map(async (pid) => {
       const [f, entries] = await Promise.all([
         progressApi.getFocusSkills(pid, month).catch(() => [] as WeeklyFocusSkillDto[]),
         progressApi.getProgramMonth(pid, month).catch(() => [] as WeeklyDataEntryDto[]),
       ]);
       return { pid, f, entries };
-    })).then((results) => {
+    }))).then((results) => {
       if (!active) return;
       const fm = new Map<string, WeeklyFocusSkillDto[]>();
       const sm = new Map<string, DataScore>();
@@ -262,88 +270,114 @@ export default function WeeklyDataPage() {
       setScores(sm);
       setLoadedKey(dataKey);
     });
-    return () => { active = false; };
-  }, [programKey, month, dataKey]);
+    // Clearing the stamp keeps "there and straight back" on Loading: scores could be saved while the old
+    // grid was read again, and that answer then wiped them from the screen.
+    return () => { active = false; setLoadedKey(""); };
+  }, [programKey, month, dataKey, savesDone]);
 
   // Edits wait here until "Save scores" (key = scoreKey, null = clear). Per-cell autosave let
   // two quick changes race so the older reply "reset" the cell, and could never clear one.
-  const [draft, setDraft] = useState<Map<string, DataScore | null>>(new Map());
-  const [savingScores, setSavingScores] = useState(false);
+  const [draft, setDraft] = useState<ScoreDraft>(new Map());
+  const [sending, setSending] = useState<ScoreDraft | null>(null); // the scores in the save that is running
+  const savingScores = sending !== null;
   const [scoreError, setScoreError] = useState<string | null>(null);
   const dirty = draft.size > 0;
 
   function editScore(participantId: string, subSkillId: string, score: DataScore | null) {
     const key = scoreKey(participantId, subSkillId, week);
-    setDraft((prev) => {
-      const next = new Map(prev);
-      if ((scores.get(key) ?? null) === score) next.delete(key); else next.set(key, score);
-      return next;
-    });
+    setDraft((prev) => withPick(prev, key, score, scores.get(key) ?? null, sending));
   }
 
-  function discardScores() { setDraft(new Map()); setScoreError(null); }
+  // Goes up each time unsaved scores are dropped, so a save that fails after that says they are gone.
+  const discards = useRef(0);
+  function discardScores() { discards.current++; setDraft(new Map()); setScoreError(null); }
 
   async function saveScores() {
     if (!dirty) return;
-    setSavingScores(true);
+    setSending(draft);
     setScoreError(null);
+    const started = visit.current;
+    const kept = discards.current;
     const changes = [...draft.entries()].map(([key, score]) => {
       const [participantId, subSkillId, w] = key.split(":");
       return { participantId, subSkillId, weekNumber: Number(w), score };
     });
     try {
-      await progressApi.saveWeekly({ monthKey: month, changes });
+      await trackSave(month, progressApi.saveWeekly({ monthKey: month, changes }));
+      if (visit.current !== started) return;
       setScores((prev) => {
         const next = new Map(prev);
         for (const [key, score] of draft) { if (score === null) next.delete(key); else next.set(key, score); }
         return next;
       });
-      setDraft(new Map());
+      // Anything picked while this was saving is still unsaved.
+      setDraft((now) => withoutSent(now, draft));
     } catch (e) {
-      setScoreError(describeApiError(e, "Couldn't save the scores — nothing was changed. Try again."));
+      setScoreError(discards.current === kept
+        ? describeApiError(e, "Couldn't save the scores — nothing was changed. Try again.")
+        : `The Week ${week} scores for ${monthLabel(month)} weren't saved. Enter them again for that week.`);
     } finally {
-      setSavingScores(false);
+      setSending(null);
     }
   }
-
-  // Changing the week, month or filters would hide unsaved cells; ask first.
-  function guarded<T>(setter: (v: T) => void) {
-    return (v: T) => {
-      if (dirty && !window.confirm("You have unsaved scores. Discard them?")) return;
-      if (dirty) discardScores();
-      setter(v);
-    };
-  }
-  const changeWeek = guarded(setWeek);
-  const changeMonth = guarded(setMonth);
-  const changeStaff = guarded(setStaffFilter);
-  const changeProgram = guarded(setProgramFilter);
-  const changeStatus = guarded(setStatusFilter);
-  const changeTier = guarded(setTierFilter);
 
   // Focus-skill editing — one program at a time.
   const [editingProgramId, setEditingProgramId] = useState<string | null>(null);
   const [focusDraft, setFocusDraft] = useState<Set<string>>(new Set());
   const [savingFocus, setSavingFocus] = useState(false);
+  const [focusError, setFocusError] = useState<string | null>(null);
+  // Goes up when the editor opens or closes, so a late answer can't close one opened since.
+  const editorSeq = useRef(0);
 
+  const storedFocus = (programId: string) => (focus.get(programId) ?? []).filter((f) => f.weekNumber === week).map((f) => f.subSkillId);
   function openFocusEditor(programId: string) {
-    const current = (focus.get(programId) ?? []).filter((f) => f.weekNumber === week).map((f) => f.subSkillId);
-    setFocusDraft(new Set(current));
+    editorSeq.current++;
+    setFocusDraft(new Set(storedFocus(programId)));
     setEditingProgramId(programId);
+    setFocusError(null);
   }
+  function closeFocusEditor() { editorSeq.current++; setEditingProgramId(null); setFocusError(null); }
+  const stored = editingProgramId === null ? [] : storedFocus(editingProgramId);
+  const focusDirty = editingProgramId !== null && !savingFocus
+    && (stored.length !== focusDraft.size || stored.some((id) => !focusDraft.has(id)));
+
+  // Changing the week, month or filters would hide unsaved cells; ask first. The focus-skill editor belongs
+  // to one week and program, so changing those closes it: its ticks were once saved to the week picked next.
+  function change<T>(setter: (v: T) => void, v: T, closesEditor = false) {
+    const unsaved = [dirty && "scores", closesEditor && focusDirty && "focus skills"].filter(Boolean).join(" and ");
+    if (unsaved && !window.confirm(`You have unsaved ${unsaved}. Discard them?`)) return;
+    if (dirty) discardScores();
+    if (closesEditor && editingProgramId !== null) closeFocusEditor();
+    setter(v);
+  }
+  const changeWeek = (v: number) => change(setWeek, v, true);
+  const changeMonth = (v: string) => change(setMonth, v, true);
+  const changeProgram = (v: string | null) => change(setProgramFilter, v, true);
+  const changeStaff = (v: string) => change(setStaffFilter, v);
+  const changeStatus = (v: StarStatusFilterValue) => change(setStatusFilter, v);
+  const changeTier = (v: TierFilterValue | null) => change(setTierFilter, v);
+
   function toggleDraft(id: string) {
     setFocusDraft((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   }
   async function saveFocus() {
     if (!editingProgramId) return;
     const pid = editingProgramId;
+    const started = visit.current;
+    const editor = editorSeq.current;
     setSavingFocus(true);
+    setFocusError(null);
     try {
-      await progressApi.setFocusSkills({ programId: pid, monthKey: month, weekNumber: week, subSkillIds: [...focusDraft] });
-      const f = await progressApi.getFocusSkills(pid, month);
-      setFocus((prev) => new Map(prev).set(pid, f));
-      setEditingProgramId(null);
-    } catch { /* leave editor open */ } finally { setSavingFocus(false); }
+      const saved = await trackSave(month, progressApi.setFocusSkills({ programId: pid, monthKey: month, weekNumber: week, subSkillIds: [...focusDraft] }));
+      if (visit.current === started)
+        setFocus((prev) => new Map(prev).set(pid, [...(prev.get(pid) ?? []).filter((f) => f.weekNumber !== week), ...saved]));
+      if (editorSeq.current === editor) closeFocusEditor();
+    } catch (e) {
+      // The editor stays open with what was ticked, unless another week or program was picked meanwhile.
+      setFocusError(editorSeq.current === editor
+        ? describeApiError(e, "Couldn't save the focus skills. Try again.")
+        : `The Week ${week} focus skills for ${monthLabel(month)} weren't saved. Set them again for that week.`);
+    } finally { setSavingFocus(false); }
   }
 
   const totalStars = groups.reduce((n, g) => n + g.stars.length, 0);
@@ -469,7 +503,7 @@ export default function WeeklyDataPage() {
                 onToggleDraft={toggleDraft}
                 onSetDraft={setFocusDraft}
                 onSaveFocus={saveFocus}
-                onCancelEditor={() => setEditingProgramId(null)}
+                onCancelEditor={closeFocusEditor}
               />
             ))}
           </div>
@@ -485,6 +519,7 @@ export default function WeeklyDataPage() {
             </button>
             {dirty && !scoreError && <span style={{ fontSize: "var(--fs-meta)", color: "var(--warning-text, var(--warning))" }}>Unsaved changes — nothing is stored until you save.</span>}
             {scoreError && <span role="alert" style={{ fontSize: "var(--fs-meta)", color: "var(--danger)" }}>{scoreError}</span>}
+            {focusError && <span role="alert" style={{ fontSize: "var(--fs-meta)", color: "var(--danger)" }}>{focusError}</span>}
           </div>
         )}
         <div style={{ marginTop: "var(--space-3)", fontSize: "var(--fs-meta)", color: "var(--fg-tertiary)" }}>
@@ -496,9 +531,17 @@ export default function WeeklyDataPage() {
 }
 
 
+/** Orders skill ids by section, then by their place in it. */
+function bySkillOrder(skills: ReadonlyMap<string, { sectionNumber: number; sortOrder: number }>) {
+  return (a: string, b: string) => {
+    const A = skills.get(a), B = skills.get(b);
+    return (A?.sectionNumber ?? 0) - (B?.sectionNumber ?? 0) || (A?.sortOrder ?? 0) - (B?.sortOrder ?? 0);
+  };
+}
+
 /** One program's block: its focus skills for the week, coverage, and the entry grid. */
 function ProgramSection({
-  program, stars, week, weekFocus, scores, draft, areas, onScore,
+  program, stars, week, weekFocus: unsortedFocus, scores, draft, areas, onScore,
   editing, editorDisabled, focusDraft, savingFocus, onOpenEditor, onToggleDraft, onSetDraft, onSaveFocus, onCancelEditor,
   canManage = false,
 }: {
@@ -532,6 +575,11 @@ function ProgramSection({
     for (const a of areas) for (const sk of a.subSkills) m.set(sk.id, sk);
     return m;
   }, [areas]);
+  // The answer to a save lists newly ticked skills last, so sort here: the columns must not move on a reload.
+  const weekFocus = useMemo(() => {
+    const order = bySkillOrder(subSkillById);
+    return [...unsortedFocus].sort((a, b) => order(a.subSkillId, b.subSkillId));
+  }, [unsortedFocus, subSkillById]);
   const columns = useMemo(() => {
     const focusIds = new Set(weekFocus.map((f) => f.subSkillId));
     const cols: { subSkillId: string; subSkillName: string; isFocus: boolean }[] =
@@ -542,10 +590,7 @@ function ProgramSection({
       const [pid, skillId, w] = key.split(":");
       if (Number(w) === week && starIds.has(pid) && !focusIds.has(skillId)) extra.add(skillId);
     }
-    for (const id of [...extra].sort((a, b) => {
-      const A = subSkillById.get(a), B = subSkillById.get(b);
-      return (A?.sectionNumber ?? 0) - (B?.sectionNumber ?? 0) || (A?.sortOrder ?? 0) - (B?.sortOrder ?? 0);
-    })) cols.push({ subSkillId: id, subSkillName: subSkillById.get(id)?.name ?? "Skill", isFocus: false });
+    for (const id of [...extra].sort(bySkillOrder(subSkillById))) cols.push({ subSkillId: id, subSkillName: subSkillById.get(id)?.name ?? "Skill", isFocus: false });
     return cols;
   }, [weekFocus, scores, stars, week, subSkillById]);
 

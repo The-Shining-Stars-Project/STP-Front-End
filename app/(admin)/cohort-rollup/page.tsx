@@ -2,7 +2,7 @@
 
 import { localMonthKey } from "@/lib/format";
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3 } from "lucide-react";
 import { cohortApi } from "@/lib/api/cohort";
 import { describeApiError } from "@/lib/api/client";
@@ -138,8 +138,11 @@ export default function CohortRollUpPage() {
   const [cellStars, setCellStars] = useState<CohortStarDto[] | null>(null);
   const [cellLoading, setCellLoading] = useState(false);
   const [cellError, setCellError] = useState<string | null>(null);
+  // Only the latest cell's stars may show, or a slow answer lists them under the wrong level.
+  const cellSeq = useRef(0);
 
   function toggleCell(subSkillId: string, level: ProgressLevel) {
+    const seq = ++cellSeq.current;
     const same = openCell?.subSkillId === subSkillId && openCell?.level === level;
     if (same) { setOpenCell(null); setCellStars(null); return; }
     setOpenCell({ scope: scopeKey, subSkillId, level });
@@ -147,10 +150,10 @@ export default function CohortRollUpPage() {
     setCellError(null);
     setCellLoading(true);
     cohortApi.getStarsAtLevel(month, subSkillId, level, programId || undefined)
-      .then(setCellStars)
+      .then((stars) => { if (seq === cellSeq.current) setCellStars(stars); })
       // A failed lookup must not read as "no stars".
-      .catch((err) => setCellError(describeApiError(err, "Couldn't load these stars. Try again.")))
-      .finally(() => setCellLoading(false));
+      .catch((err) => { if (seq === cellSeq.current) setCellError(describeApiError(err, "Couldn't load these stars. Try again.")); })
+      .finally(() => { if (seq === cellSeq.current) setCellLoading(false); });
   }
 
   // One table per objective area, in the order the rows arrive (track, then area, then

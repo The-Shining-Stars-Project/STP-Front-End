@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { scriptsApi } from "@/lib/api/scripts";
 import { programsApi } from "@/lib/api/programs";
 import { ApiError } from "@/lib/api/client";
@@ -198,18 +198,25 @@ export default function DocumentsPage() {
   function closeViewer() {
     setViewer((v) => { if (v) URL.revokeObjectURL(v.url); return null; });
   }
+  // The script whose PDF is on its way. Only the one asked for last may open: a large one can finish after
+  // the next was opened. Asking for the same one again changes nothing, or its download would start over.
+  const viewing = useRef<string | null>(null);
   async function viewPdf(script: Script) {
     if (!script.id || !script.pdf) return;
+    if (viewing.current === script.id) return;
+    viewing.current = script.id;
     setPdfNotice(null);
     setPdfBusyId(script.id);
     try {
       const { blob } = await scriptsApi.downloadPdf(script.id);
+      if (viewing.current !== script.id) return;
       const url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
       setViewer({ title: script.title, url });
     } catch (err) {
       setPdfNotice({ scriptId: script.id, title: script.title, message: describeError(err) });
     } finally {
-      setPdfBusyId(null);
+      if (viewing.current === script.id) viewing.current = null;
+      setPdfBusyId((id) => (id === script.id ? null : id));
     }
   }
 

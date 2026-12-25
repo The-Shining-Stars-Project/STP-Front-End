@@ -6,6 +6,7 @@ import { ChevronDown, Tag, ArrowRightLeft, CalendarDays, UserCog, Trash2, X, Ale
 import { participantsApi } from "@/lib/api/participants";
 import { queryKeys, useMyPrograms } from "@/lib/api/hooks";
 import { daysToApi } from "@/lib/classDays";
+import { programTint } from "@/lib/programColor";
 import { useDialogFocus } from "@/lib/useDialogFocus";
 import ClassDaysPicker from "./ClassDaysPicker";
 import ProgramPills from "./ProgramPills";
@@ -201,7 +202,7 @@ export default function BulkActionsBar({
         {(close) =>
           programs.map((p) => (
             <button key={p.id} type="button" role="menuitem" className="bulk-menu-item" onClick={() => { close(); setProgram(p.id); }}>
-              <span className={`ss-dot ${p.slug}`} />
+              <span className="ss-dot" style={{ background: programTint(p.colorHex).accent }} />
               {p.name}
             </button>
           ))

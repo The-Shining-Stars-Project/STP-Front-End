@@ -1,6 +1,6 @@
 type Bar = { pct: number; day: string };
 
-type Column = { dotClass: string; label: string; bars: Bar[] };
+type Column = { color: string; label: string; bars: Bar[] };
 
 export default function BarChart({ columns }: { columns: Column[] }) {
   return (
@@ -8,7 +8,7 @@ export default function BarChart({ columns }: { columns: Column[] }) {
       {columns.map((col) => (
         <div className="chart-col" key={col.label}>
           <div className="chart-head">
-            <span className={`ss-dot ${col.dotClass}`} aria-hidden />
+            <span className="ss-dot" style={{ background: col.color }} aria-hidden />
             <span>{col.label}</span>
           </div>
           <div className="bars">
@@ -16,8 +16,8 @@ export default function BarChart({ columns }: { columns: Column[] }) {
               <div className="bar-wrap" key={b.day}>
                 <span className="bar-pct">{b.pct}%</span>
                 <span
-                  className={`bar ${col.dotClass}`}
-                  style={{ height: `${b.pct}%` }}
+                  className="bar"
+                  style={{ height: `${b.pct}%`, background: col.color }}
                   role="img"
                   aria-label={`${b.day}: ${b.pct} percent`}
                 />

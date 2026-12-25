@@ -60,6 +60,11 @@ export function localMonthKey(d: Date = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
+/** "2026-12" → "December 2026" */
+export function monthLabel(monthKey: string): string {
+  return parseLocalDate(`${monthKey}-01`).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+}
+
 /**
  * "yyyy-MM-dd" for the viewer's LOCAL day. Use this for "today" comparisons against API dates
  * (which are yyyy-MM-dd org dates); `toISOString().slice(0, 10)` is the UTC day and flips to
